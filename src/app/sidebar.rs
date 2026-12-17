@@ -147,7 +147,7 @@ fn session_group_header(theme: &Theme) -> Div {
         .items_center()
         .text_size(sp(11.0))
         .font_weight(FontWeight::BOLD)
-        .text_color(theme.text_secondary)
+        .text_color(theme.accent)
 }
 
 fn append_sidebar_group_rows(
@@ -2252,7 +2252,7 @@ impl Waku {
                                 .cursor_default()
                                 .bg(theme.overlay_strong)
                                 .border_1()
-                                .border_color(theme.text_secondary)
+                                .border_color(theme.accent)
                                 .text_color(theme.text)
                                 .text_size(sp(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)

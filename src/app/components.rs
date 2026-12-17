@@ -656,7 +656,7 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                                         })
                                         .border_1()
                                         .border_color(if can_submit {
-                                            theme.text_secondary
+                                            theme.accent
                                         } else {
                                             theme.border_strong
                                         })

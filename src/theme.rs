@@ -97,6 +97,16 @@ pub struct Theme {
     pub diff_removed: Hsla,
     /// The palette has no hues, so nothing may rely on them.
     pub monochrome: bool,
+    pub syntax: Syntax,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Syntax {
+    pub keyword: Hsla,
+    pub string: Hsla,
+    pub number: Hsla,
+    pub function: Hsla,
+    pub kind: Hsla,
 }
 
 impl Theme {
@@ -156,6 +166,13 @@ impl Theme {
             diff_added: rgb(0x62C987).into(),
             diff_removed: rgb(0xE2726A).into(),
             monochrome: false,
+            syntax: Syntax {
+                keyword: rgb(0xC98BC0).into(),
+                string: rgb(0x94C08A).into(),
+                number: rgb(0xD9A05B).into(),
+                function: rgb(0x8FB8D9).into(),
+                kind: rgb(0x8FB8D9).into(),
+            },
         }
     }
 
@@ -207,6 +224,13 @@ impl Theme {
             diff_added: rgb(0x2F8F52).into(),
             diff_removed: rgb(0xC64A42).into(),
             monochrome: false,
+            syntax: Syntax {
+                keyword: rgb(0x9A4B92).into(),
+                string: rgb(0x3F7A36).into(),
+                number: rgb(0x9A6019).into(),
+                function: rgb(0x2F6690).into(),
+                kind: rgb(0x2F6690).into(),
+            },
         }
     }
 }

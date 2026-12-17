@@ -217,8 +217,8 @@ pub struct Palette {
     pub accent: Hsla,
     pub added: Hsla,
     pub removed: Hsla,
-    is_dark: bool,
     monochrome: bool,
+    syntax: crate::theme::Syntax,
 }
 
 impl Palette {
@@ -261,8 +261,8 @@ impl Palette {
             accent: theme.accent,
             added: theme.diff_added,
             removed: theme.diff_removed,
-            is_dark: theme.is_dark,
             monochrome: theme.monochrome,
+            syntax: theme.syntax,
         }
     }
 
@@ -270,7 +270,6 @@ impl Palette {
     /// so a code block still reads as part of a graphite transcript. Shared with
     /// the code editor, so both surfaces colour code identically.
     pub fn token(&self, class: TokenClass) -> Hsla {
-        let dark = self.is_dark;
         if self.monochrome {
             return match class {
                 TokenClass::Keyword | TokenClass::Function => self.text,
@@ -283,22 +282,18 @@ impl Palette {
             };
         }
         match class {
-            TokenClass::Keyword => hue(dark, 0xC98BC0, 0x9A4B92),
-            TokenClass::Literal => hue(dark, 0xD9A05B, 0x9A6019),
-            TokenClass::String => hue(dark, 0x94C08A, 0x3F7A36),
+            TokenClass::Keyword => self.syntax.keyword,
+            TokenClass::Literal => self.syntax.number,
+            TokenClass::String => self.syntax.string,
             TokenClass::Comment => self.ghost,
-            TokenClass::Number => hue(dark, 0xD9A05B, 0x9A6019),
-            TokenClass::Type => hue(dark, 0x8FB8D9, 0x2F6690),
-            TokenClass::Function => hue(dark, 0x8FB8D9, 0x2F6690),
+            TokenClass::Number => self.syntax.number,
+            TokenClass::Type => self.syntax.kind,
+            TokenClass::Function => self.syntax.function,
             TokenClass::Meta => self.tertiary,
             TokenClass::Added => self.added,
             TokenClass::Removed => self.removed,
         }
     }
-}
-
-fn hue(is_dark: bool, dark: u32, light: u32) -> Hsla {
-    gpui::rgb(if is_dark { dark } else { light }).into()
 }
 
 // ── Flattened inline text ──────────────────────────────────────────────────
@@ -401,6 +396,8 @@ pub fn flatten(
             font: run_font,
             color: if run.style.code {
                 palette.code_text
+            } else if run.style.link.is_some() {
+                palette.accent
             } else {
                 base_color
             },

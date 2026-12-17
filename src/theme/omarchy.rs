@@ -1,12 +1,16 @@
 //! Follow the active Omarchy theme: its `colors.toml` becomes Waku's palette
 //! and the terminal's ANSI colors. Absent the file, the stock palettes apply.
+//!
+//! Grayscale themes carry no highlight colors, so those come from the palette
+//! the user set in `foot.ini`, when there is one. The built-in terminal always
+//! uses that palette, to match foot itself.
 
 use std::path::PathBuf;
 
 use gpui::{Hsla, rgb};
 use parking_lot::RwLock;
 
-use super::Theme;
+use super::{Syntax, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
@@ -22,6 +26,10 @@ pub struct Colors {
     red: u32,
     yellow: u32,
     green: u32,
+    orange: u32,
+    blue: u32,
+    magenta: u32,
+    cyan: u32,
     ansi: [u32; 16],
 }
 
@@ -31,6 +39,38 @@ fn colors_path() -> Option<PathBuf> {
     Some(dirs::home_dir()?.join(".local/state/omarchy/current/theme/colors.toml"))
 }
 
+/// `regular1`..`bright7` from the user's own foot config. The theme's foot
+/// file is only included by it, so whatever is found here is an override.
+fn foot_palette() -> [Option<u32>; 16] {
+    dirs::config_dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join("foot/foot.ini")).ok())
+        .map(|source| parse_foot(&source))
+        .unwrap_or_default()
+}
+
+fn parse_foot(source: &str) -> [Option<u32>; 16] {
+    let mut palette = [None; 16];
+    let mut in_colors = false;
+    for line in source.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_colors = matches!(line, "[colors]" | "[colors-dark]");
+        } else if in_colors && let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            let index = key
+                .strip_prefix("regular")
+                .and_then(|index| index.parse::<usize>().ok())
+                .or_else(|| Some(key.strip_prefix("bright")?.parse::<usize>().ok()? + 8));
+            if let Some(slot) = index.and_then(|index| palette.get_mut(index)) {
+                *slot = value
+                    .trim()
+                    .get(..6)
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok());
+            }
+        }
+    }
+    palette
+}
+
 /// Re-read the theme file; true when the colors changed. A missing or
 /// half-written file keeps the last good colors, because a theme switch
 /// replaces the directory.
@@ -38,6 +78,7 @@ pub fn reload() -> bool {
     let Some(colors) = colors_path()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|source| Colors::parse(&source))
+        .map(|colors| colors.with_foot(foot_palette()))
     else {
         return false;
     };
@@ -129,6 +170,10 @@ impl Colors {
             red,
             yellow,
             green,
+            orange: get("orange").unwrap_or(yellow),
+            blue,
+            magenta,
+            cyan,
             ansi: [
                 popover,
                 red,
@@ -150,6 +195,33 @@ impl Colors {
         })
     }
 
+    fn with_foot(mut self, palette: [Option<u32>; 16]) -> Self {
+        // The foot overrides are tuned for a dark background.
+        if !self.is_dark() {
+            return self;
+        }
+        if self.is_grayscale() {
+            let pick = |index: usize, fallback| palette[index].unwrap_or(fallback);
+            self.red = pick(1, self.red);
+            self.green = pick(2, self.green);
+            self.yellow = pick(3, self.yellow);
+            self.blue = pick(4, self.blue);
+            self.magenta = pick(5, self.magenta);
+            self.cyan = pick(6, self.cyan);
+            self.orange = pick(11, self.orange);
+            // Omarchy themes use their blue as the accent.
+            self.accent = pick(4, self.accent);
+        }
+        for (color, replacement) in self.ansi.iter_mut().zip(palette) {
+            *color = replacement.unwrap_or(*color);
+        }
+        self
+    }
+
+    fn is_grayscale(&self) -> bool {
+        is_gray(self.red) && is_gray(self.green)
+    }
+
     fn is_dark(&self) -> bool {
         let luminance = |color| channels(color).iter().sum::<u32>();
         luminance(self.background) < luminance(self.foreground)
@@ -163,7 +235,7 @@ impl Colors {
         let line = hsla(self.line);
         // A grayscale theme has no red or green to tell diff sides apart, so
         // additions are lit and deletions recede.
-        let grayscale = is_gray(self.red) && is_gray(self.green);
+        let grayscale = self.is_grayscale();
         Theme {
             is_dark: self.is_dark(),
             canvas: background,
@@ -192,7 +264,7 @@ impl Colors {
             gauge: accent,
 
             selection: accent.opacity(0.45),
-            code_text: hsla(self.code),
+            code_text: hsla(if grayscale { self.code } else { self.yellow }),
             code_wash: foreground.opacity(0.10),
 
             inverse: foreground,
@@ -211,6 +283,13 @@ impl Colors {
             },
             diff_removed: if grayscale { muted } else { hsla(self.red) },
             monochrome: grayscale,
+            syntax: Syntax {
+                keyword: hsla(self.magenta),
+                string: hsla(self.green),
+                number: hsla(self.orange),
+                function: hsla(self.blue),
+                kind: hsla(self.cyan),
+            },
         }
     }
 }
@@ -230,5 +309,16 @@ mod tests {
         assert_eq!(colors.ansi[2], 0xb6b6b6);
         assert!(colors.theme().monochrome);
         assert!(Colors::parse("background = \"#000").is_none());
+
+        let foot = parse_foot(
+            "[main]\nregular1=111111\n[colors-dark]\nregular1=f7768e\nregular2=9ece6a\nregular4=7aa2f7\nbright3=ff9e64\n",
+        );
+        assert_eq!(
+            (foot[1], foot[11], foot[3]),
+            (Some(0xf7768e), Some(0xff9e64), None)
+        );
+        let colors = colors.with_foot(foot);
+        assert!(!colors.theme().monochrome);
+        assert_eq!((colors.accent, colors.ansi[1]), (0x7aa2f7, 0xf7768e));
     }
 }

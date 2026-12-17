@@ -85,7 +85,7 @@ impl Waku {
                         element
                             .bg(theme.overlay_strong)
                             .border_1()
-                            .border_color(theme.text_secondary)
+                            .border_color(theme.accent)
                             .text_color(theme.text)
                             .hover(|element| element.opacity(0.9))
                     })
@@ -304,7 +304,7 @@ impl Waku {
             })
             .border_1()
             .border_color(if can_continue {
-                theme.text_secondary
+                theme.accent
             } else {
                 theme.border_strong
             })
@@ -474,7 +474,7 @@ impl Waku {
                         element
                             .bg(theme.overlay_strong)
                             .border_1()
-                            .border_color(theme.text_secondary)
+                            .border_color(theme.accent)
                             .text_color(theme.text)
                             .hover(|element| element.opacity(0.9))
                     })
@@ -2890,10 +2890,10 @@ impl Waku {
                                             .cursor_default()
                                             .bg(theme.overlay_strong)
                                             .border_1()
-                                            .border_color(theme.text_secondary)
+                                            .border_color(theme.accent)
                                             .hover(|element| element.opacity(0.9))
                                             .active(|element| element.opacity(0.8))
-                                            .child(icon("icons/arrow-up.svg", 16.0, theme.text))
+                                            .child(icon("icons/arrow-up.svg", 16.0, theme.accent))
                                             .tooltip(Tooltip::text(tr!("composer.queue_followup")))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let prompt =
@@ -2920,7 +2920,7 @@ impl Waku {
                                 .bg(theme.overlay_strong)
                                 .border_1()
                                 .border_color(if can_send {
-                                    theme.text_secondary
+                                    theme.accent
                                 } else {
                                     theme.border_strong
                                 })
@@ -2934,7 +2934,7 @@ impl Waku {
                                     "icons/arrow-up.svg",
                                     16.0,
                                     if can_send {
-                                        theme.text
+                                        theme.accent
                                     } else {
                                         theme.text_ghost
                                     },
