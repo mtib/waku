@@ -83,8 +83,10 @@ impl Waku {
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(allow, |element| {
                         element
-                            .bg(theme.inverse)
-                            .text_color(theme.on_inverse)
+                            .bg(theme.overlay_strong)
+                            .border_1()
+                            .border_color(theme.text_secondary)
+                            .text_color(theme.text)
                             .hover(|element| element.opacity(0.9))
                     })
                     .when(!allow, |element| {
@@ -296,12 +298,18 @@ impl Waku {
             .text_size(sp(12.5))
             .font_weight(FontWeight::SEMIBOLD)
             .bg(if can_continue {
-                theme.inverse
+                theme.overlay_strong
             } else {
                 theme.overlay
             })
+            .border_1()
+            .border_color(if can_continue {
+                theme.text_secondary
+            } else {
+                theme.border_strong
+            })
             .text_color(if can_continue {
-                theme.on_inverse
+                theme.text
             } else {
                 theme.text_ghost
             })
@@ -464,8 +472,10 @@ impl Waku {
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(primary, |element| {
                         element
-                            .bg(theme.inverse)
-                            .text_color(theme.on_inverse)
+                            .bg(theme.overlay_strong)
+                            .border_1()
+                            .border_color(theme.text_secondary)
+                            .text_color(theme.text)
                             .hover(|element| element.opacity(0.9))
                     })
                     .when(!primary, |element| {
@@ -2797,15 +2807,26 @@ impl Waku {
                         .gap(px(4.0))
                         .text_size(sp(12.5))
                         .line_height(sp(14.0))
-                        .child(self.render_provider_model_control(cx))
-                        .children(self.render_model_traits_control(cx))
-                        .children(self.render_agent_preset_control(cx))
-                        .child(self.render_access_control(cx))
-                        .children(self.render_goal_control(cx))
-                        .child(div().flex_1())
+                        // Monospace labels run wide: clip them in a narrow pane so
+                        // the send button always stays inside the composer.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(self.render_provider_model_control(cx))
+                                .children(self.render_model_traits_control(cx))
+                                .children(self.render_agent_preset_control(cx))
+                                .child(self.render_access_control(cx))
+                                .children(self.render_goal_control(cx)),
+                        )
                         .child(match submit_action {
                             ComposerSubmitAction::Preparing => div()
                                 .id("send-or-stop")
+                                .flex_none()
                                 .w(px(26.0))
                                 .h(px(26.0))
                                 .rounded_full()
@@ -2822,12 +2843,14 @@ impl Waku {
                                 .tooltip(Tooltip::text(tr!("composer.preparing_task"))),
                             ComposerSubmitAction::Stop => div()
                                 .id("working-actions")
+                                .flex_none()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(
                                     div()
                                         .id("send-or-stop")
+                                        .flex_none()
                                         .w(px(26.0))
                                         .h(px(26.0))
                                         .rounded_full()
@@ -2865,14 +2888,12 @@ impl Waku {
                                             .items_center()
                                             .justify_center()
                                             .cursor_default()
-                                            .bg(theme.inverse)
+                                            .bg(theme.overlay_strong)
+                                            .border_1()
+                                            .border_color(theme.text_secondary)
                                             .hover(|element| element.opacity(0.9))
                                             .active(|element| element.opacity(0.8))
-                                            .child(icon(
-                                                "icons/arrow-up.svg",
-                                                16.0,
-                                                theme.on_inverse,
-                                            ))
+                                            .child(icon("icons/arrow-up.svg", 16.0, theme.text))
                                             .tooltip(Tooltip::text(tr!("composer.queue_followup")))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let prompt =
@@ -2889,16 +2910,19 @@ impl Waku {
                                 }),
                             ComposerSubmitAction::Send => div()
                                 .id("send-or-stop")
+                                .flex_none()
                                 .w(px(26.0))
                                 .h(px(26.0))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .bg(if can_send {
-                                    theme.inverse
+                                .bg(theme.overlay_strong)
+                                .border_1()
+                                .border_color(if can_send {
+                                    theme.text_secondary
                                 } else {
-                                    theme.overlay_strong
+                                    theme.border_strong
                                 })
                                 .when(can_send, |element| {
                                     element
@@ -2910,7 +2934,7 @@ impl Waku {
                                     "icons/arrow-up.svg",
                                     16.0,
                                     if can_send {
-                                        theme.on_inverse
+                                        theme.text
                                     } else {
                                         theme.text_ghost
                                     },

@@ -650,16 +650,22 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                                         .px(px(11.0))
                                         .rounded(px(7.0))
                                         .bg(if can_submit {
-                                            theme.inverse
+                                            theme.overlay_strong
                                         } else {
                                             theme.overlay_strong
+                                        })
+                                        .border_1()
+                                        .border_color(if can_submit {
+                                            theme.text_secondary
+                                        } else {
+                                            theme.border_strong
                                         })
                                         .flex()
                                         .items_center()
                                         .text_size(sp(12.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(if can_submit {
-                                            theme.on_inverse
+                                            theme.text
                                         } else {
                                             theme.text_ghost
                                         })

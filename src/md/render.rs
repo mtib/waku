@@ -171,7 +171,8 @@ impl Metrics {
     }
 }
 
-pub const SANS_FAMILY: &str = ".SystemUIFont";
+/// Monospace everywhere, like the rest of the Omarchy desktop.
+pub const SANS_FAMILY: &str = MONO_FAMILY;
 /// The bundled mono face. "SF Mono" only exists on machines that installed it
 /// with Xcode or Terminal, and silently falls back to the sans face when it
 /// does not — which reads as proportional code.
@@ -179,7 +180,7 @@ pub const MONO_FAMILY: &str = "JetBrains Mono";
 
 /// Inline-code wash geometry. Paint-only: the box overhangs the glyphs
 /// horizontally and insets vertically inside the line box.
-const CODE_WASH_RADIUS: f32 = 4.0;
+const CODE_WASH_RADIUS: f32 = 0.0;
 const CODE_WASH_PAD_X: f32 = 2.5;
 const CODE_WASH_INSET_Y: f32 = 1.5;
 
@@ -217,6 +218,7 @@ pub struct Palette {
     pub added: Hsla,
     pub removed: Hsla,
     is_dark: bool,
+    monochrome: bool,
 }
 
 impl Palette {
@@ -244,16 +246,23 @@ impl Palette {
             code_text: theme.code_text,
             code_wash: theme.code_wash,
             selection: theme.selection,
-            search_match: search_yellow.opacity(if theme.is_dark { 0.18 } else { 0.20 }),
-            active_search_match: active_search_orange.opacity(if theme.is_dark {
-                0.78
+            search_match: if theme.monochrome {
+                theme.text
             } else {
-                0.70
-            }),
+                search_yellow
+            }
+            .opacity(if theme.is_dark { 0.18 } else { 0.20 }),
+            active_search_match: if theme.monochrome {
+                theme.accent
+            } else {
+                active_search_orange
+            }
+            .opacity(if theme.is_dark { 0.78 } else { 0.70 }),
             accent: theme.accent,
-            added: theme.success,
-            removed: theme.danger,
+            added: theme.diff_added,
+            removed: theme.diff_removed,
             is_dark: theme.is_dark,
+            monochrome: theme.monochrome,
         }
     }
 
@@ -262,6 +271,17 @@ impl Palette {
     /// the code editor, so both surfaces colour code identically.
     pub fn token(&self, class: TokenClass) -> Hsla {
         let dark = self.is_dark;
+        if self.monochrome {
+            return match class {
+                TokenClass::Keyword | TokenClass::Function => self.text,
+                TokenClass::Type | TokenClass::String => self.code_text.opacity(0.80),
+                TokenClass::Literal | TokenClass::Number => self.code_text.opacity(0.80),
+                TokenClass::Comment => self.ghost,
+                TokenClass::Meta => self.tertiary,
+                TokenClass::Added => self.added,
+                TokenClass::Removed => self.removed,
+            };
+        }
         match class {
             TokenClass::Keyword => hue(dark, 0xC98BC0, 0x9A4B92),
             TokenClass::Literal => hue(dark, 0xD9A05B, 0x9A6019),

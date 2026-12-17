@@ -372,17 +372,17 @@ pub(super) fn render_diff_code_row(
     let (marker, body_background, gutter_background, edge, number_color) = match &line.kind {
         crate::review_diff::LineKind::Addition => (
             "+",
-            Some(theme.success.opacity(semantic_body_opacity)),
-            Some(theme.success.opacity(semantic_gutter_opacity)),
-            Some(theme.success),
-            theme.success,
+            Some(theme.diff_added.opacity(semantic_body_opacity)),
+            Some(theme.diff_added.opacity(semantic_gutter_opacity)),
+            Some(theme.diff_added),
+            theme.diff_added,
         ),
         crate::review_diff::LineKind::Deletion => (
             "-",
-            Some(theme.danger.opacity(semantic_body_opacity)),
-            Some(theme.danger.opacity(semantic_gutter_opacity)),
-            Some(theme.danger),
-            theme.danger,
+            Some(theme.diff_removed.opacity(semantic_body_opacity)),
+            Some(theme.diff_removed.opacity(semantic_gutter_opacity)),
+            Some(theme.diff_removed),
+            theme.diff_removed,
         ),
         _ => (" ", None, None, None, theme.text_tertiary),
     };
@@ -426,6 +426,16 @@ pub(super) fn render_diff_code_row(
         .flex()
         .items_start()
         .when_some(body_background, |body, background| body.bg(background))
+        .relative()
+        // Sides must stay readable without hue.
+        .child(
+            div()
+                .absolute()
+                .left(px(2.0))
+                .top_0()
+                .text_color(number_color)
+                .child(marker),
+        )
         .child(
             div()
                 .id(SharedString::from(format!(

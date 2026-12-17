@@ -250,6 +250,7 @@ fn palette_content_match_text(
     text.push_str(&matched.snippet);
 
     let mut normal_font = window.text_style().font();
+    normal_font.family = crate::md::render::SANS_FAMILY.into();
     normal_font.weight = FontWeight::NORMAL;
     let mut emphasized_font = normal_font.clone();
     emphasized_font.weight = FontWeight::SEMIBOLD;
@@ -2011,6 +2012,8 @@ impl Waku {
                 .h(px(card_height))
                 .overflow_hidden()
                 .rounded(px(15.0))
+                .border_1()
+                .border_color(theme.border_strong)
                 .bg(theme.raised)
                 .shadow_xl()
                 .relative()

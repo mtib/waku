@@ -1,3 +1,7 @@
+pub mod omarchy;
+
+use std::time::Duration;
+
 use gpui::{App, Global, Hsla, Rems, Window, WindowAppearance, hsla, rems, rgb, transparent_black};
 
 pub use waku_client::theme::ThemePreference;
@@ -17,10 +21,10 @@ pub fn sp(value: f32) -> Rems {
 
 fn resolves_to_dark(preference: ThemePreference, system_appearance: WindowAppearance) -> bool {
     match preference {
-        ThemePreference::System => matches!(
+        ThemePreference::System => omarchy::is_dark().unwrap_or(matches!(
             system_appearance,
             WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
+        )),
         ThemePreference::Light => false,
         ThemePreference::Dark => true,
     }
@@ -88,6 +92,11 @@ pub struct Theme {
     pub favorite: Hsla,
     pub danger: Hsla,
     pub danger_soft: Hsla,
+
+    pub diff_added: Hsla,
+    pub diff_removed: Hsla,
+    /// The palette has no hues, so nothing may rely on them.
+    pub monochrome: bool,
 }
 
 impl Theme {
@@ -143,6 +152,10 @@ impl Theme {
             favorite: rgb(0xEAB308).into(),
             danger: rgb(0xE2726A).into(),
             danger_soft: hsla(4.0 / 360.0, 0.55, 0.63, 0.10),
+
+            diff_added: rgb(0x62C987).into(),
+            diff_removed: rgb(0xE2726A).into(),
+            monochrome: false,
         }
     }
 
@@ -190,43 +203,66 @@ impl Theme {
             favorite: rgb(0xCA8A04).into(),
             danger: rgb(0xC64A42).into(),
             danger_soft: hsla(4.0 / 360.0, 0.55, 0.52, 0.10),
+
+            diff_added: rgb(0x2F8F52).into(),
+            diff_removed: rgb(0xC64A42).into(),
+            monochrome: false,
         }
     }
 }
 
 #[derive(Clone, Copy)]
-struct ActiveWakuTheme(Theme);
+struct ActiveWakuTheme(Theme, ThemePreference);
 
 impl Global for ActiveWakuTheme {}
 
 /// Publish the resolved palette. [`Theme::current`] reads it back from the
 /// global, which is how every view gets its colors.
-fn set_active_theme(theme: Theme, cx: &mut App) {
-    cx.set_global(ActiveWakuTheme(theme));
-}
-
-/// Resolve and publish the startup palette, before any window exists.
-pub fn init(cx: &mut App) {
-    let system_appearance = cx.window_appearance();
-    let theme = if resolves_to_dark(ThemePreference::System, system_appearance) {
-        Theme::dark()
-    } else {
-        Theme::light()
-    };
-    set_active_theme(theme, cx);
-}
-
-pub fn apply_theme_preference(preference: ThemePreference, window: &mut Window, cx: &mut App) {
-    crate::platform::set_window_appearance(window, native_override(preference));
+fn set_active_theme(preference: ThemePreference, cx: &mut App) -> bool {
     let is_dark = resolves_to_dark(preference, cx.window_appearance());
-    set_active_theme(
+    let theme = omarchy::theme(is_dark).unwrap_or_else(|| {
         if is_dark {
             Theme::dark()
         } else {
             Theme::light()
-        },
-        cx,
-    );
+        }
+    });
+    cx.set_global(ActiveWakuTheme(theme, preference));
+    is_dark
+}
+
+/// Pick up `omarchy theme set` while running. One small read off the UI
+/// thread every two seconds, and a repaint only when the colors changed.
+fn follow_omarchy_theme(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let changed = cx
+                .background_executor()
+                .spawn(async { omarchy::reload() })
+                .await;
+            if changed {
+                let _ = cx.update(|cx| {
+                    let preference = cx.global::<ActiveWakuTheme>().1;
+                    set_active_theme(preference, cx);
+                    cx.refresh_windows();
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+/// Resolve and publish the startup palette, before any window exists.
+pub fn init(cx: &mut App) {
+    omarchy::reload();
+    set_active_theme(ThemePreference::System, cx);
+    follow_omarchy_theme(cx);
+}
+
+pub fn apply_theme_preference(preference: ThemePreference, window: &mut Window, cx: &mut App) {
+    crate::platform::set_window_appearance(window, native_override(preference));
+    let is_dark = set_active_theme(preference, cx);
     crate::platform::configure_sidebar_material(window, is_dark);
     window.refresh();
 }

@@ -160,6 +160,13 @@ where
 
 /// Brand hue for each provider's official mark.
 pub fn provider_color(theme: &Theme, provider: ProviderKind) -> Hsla {
+    if theme.monochrome {
+        return if provider == ProviderKind::Claude {
+            theme.text
+        } else {
+            theme.text_secondary
+        };
+    }
     match provider {
         ProviderKind::Amp => rgb(0xF34E3F).into(),
         ProviderKind::Claude => rgb(0xD97757).into(),

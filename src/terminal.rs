@@ -1714,7 +1714,11 @@ fn terminal_rgb(index: usize, is_dark: bool) -> Rgb {
         0x000000, 0xc82829, 0x718c00, 0xeab700, 0x4271ae, 0x8959a8, 0x3e999f, 0xc7c7c7, 0x8e908c,
         0xc82829, 0x718c00, 0xeab700, 0x4271ae, 0x8959a8, 0x3e999f, 0xffffff,
     ];
-    let ansi = if is_dark { &ANSI_DARK } else { &ANSI_LIGHT };
+    let ansi = crate::theme::omarchy::ansi(is_dark).unwrap_or(if is_dark {
+        ANSI_DARK
+    } else {
+        ANSI_LIGHT
+    });
     let value = match index {
         0..=15 => ansi[index],
         16..=231 => {

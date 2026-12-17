@@ -145,8 +145,8 @@ fn session_group_header(theme: &Theme) -> Div {
         .px(px(8.0))
         .flex()
         .items_center()
-        .text_size(sp(13.0))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(sp(11.0))
+        .font_weight(FontWeight::BOLD)
         .text_color(theme.text_secondary)
 }
 
@@ -1411,7 +1411,7 @@ impl Waku {
             "icons/folder-open.svg"
         };
         let label = match group {
-            SidebarGroup::Updated(group) => group.label(),
+            SidebarGroup::Updated(group) => group.label().to_uppercase(),
             SidebarGroup::Project(project_id) => self
                 .state
                 .projects
@@ -1872,7 +1872,7 @@ impl Waku {
                 .whitespace_normal()
                 .line_clamp(1)
                 .text_overflow(gpui::TextOverflow::Truncate("...".into()))
-                .text_size(sp(13.5))
+                .text_size(sp(12.5))
                 .text_color(theme.text)
                 .child(SharedString::from(localized_session_title(session)))
                 .into_any_element()
@@ -1893,8 +1893,12 @@ impl Waku {
             .py(px(7.0))
             .rounded(px(7.0))
             .cursor_default()
+            .border_l_2()
+            .border_color(gpui::transparent_black())
             .when(selected, |element| {
-                element.bg(theme.sidebar_item_background)
+                element
+                    .bg(theme.sidebar_item_background)
+                    .border_color(theme.accent)
             })
             .hover(|element| element.bg(theme.sidebar_item_background))
             .active(|element| element.bg(theme.sidebar_item_background))
@@ -1940,7 +1944,7 @@ impl Waku {
                     .flex()
                     .items_center()
                     .gap(px(5.0))
-                    .text_size(sp(if grouped_by_project { 12.5 } else { 13.0 }))
+                    .text_size(sp(11.5))
                     .line_height(sp(15.0))
                     .when_some(detail_label, |element, label| {
                         element
@@ -2246,8 +2250,10 @@ impl Waku {
                                 .flex()
                                 .items_center()
                                 .cursor_default()
-                                .bg(theme.inverse)
-                                .text_color(theme.on_inverse)
+                                .bg(theme.overlay_strong)
+                                .border_1()
+                                .border_color(theme.text_secondary)
+                                .text_color(theme.text)
                                 .text_size(sp(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .hover(|element| element.opacity(0.9))

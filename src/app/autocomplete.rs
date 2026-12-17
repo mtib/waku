@@ -494,7 +494,8 @@ impl Waku {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let highlighted = highlight == index;
-        let font = window.text_style().font();
+        let mut font = window.text_style().font();
+        font.family = crate::md::render::SANS_FAMILY.into();
         let base = div()
             .id(index)
             .h(px(30.0))
