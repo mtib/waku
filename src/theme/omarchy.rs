@@ -1,9 +1,9 @@
 //! Follow the active Omarchy theme: its `colors.toml` becomes Waku's palette
 //! and the terminal's ANSI colors. Absent the file, the stock palettes apply.
 //!
-//! Grayscale themes carry no highlight colors, so those come from the palette
-//! the user set in `foot.ini`, when there is one. The built-in terminal always
-//! uses that palette, to match foot itself.
+//! Grayscale themes carry no highlight color, so they get the one orange accent
+//! of the omarchy style, and no second hue. The built-in terminal uses the
+//! palette overrides from `foot.ini`, to match foot itself.
 
 use std::path::PathBuf;
 
@@ -11,6 +11,10 @@ use gpui::{Hsla, rgb};
 use parking_lot::RwLock;
 
 use super::{Syntax, Theme};
+
+/// The single accent on grayscale themes, and its softer "soon" step.
+const ACCENT: u32 = 0xff5a36;
+const ACCENT_SOFT: u32 = 0xff9a80;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
@@ -200,18 +204,6 @@ impl Colors {
         if !self.is_dark() {
             return self;
         }
-        if self.is_grayscale() {
-            let pick = |index: usize, fallback| palette[index].unwrap_or(fallback);
-            self.red = pick(1, self.red);
-            self.green = pick(2, self.green);
-            self.yellow = pick(3, self.yellow);
-            self.blue = pick(4, self.blue);
-            self.magenta = pick(5, self.magenta);
-            self.cyan = pick(6, self.cyan);
-            self.orange = pick(11, self.orange);
-            // Omarchy themes use their blue as the accent.
-            self.accent = pick(4, self.accent);
-        }
         for (color, replacement) in self.ansi.iter_mut().zip(palette) {
             *color = replacement.unwrap_or(*color);
         }
@@ -228,14 +220,19 @@ impl Colors {
     }
 
     fn theme(&self) -> Theme {
+        let grayscale = self.is_grayscale();
+        // On a grayscale theme good is plain text and bad is the accent.
+        let (accent, success, warning, danger) = if grayscale {
+            (ACCENT, self.foreground, ACCENT_SOFT, ACCENT)
+        } else {
+            (self.accent, self.green, self.yellow, self.red)
+        };
+        let (accent, success) = (hsla(accent), hsla(success));
+        let (warning, danger) = (hsla(warning), hsla(danger));
         let background = hsla(self.background);
         let foreground = hsla(self.foreground);
-        let accent = hsla(self.accent);
         let muted = hsla(self.muted);
         let line = hsla(self.line);
-        // A grayscale theme has no red or green to tell diff sides apart, so
-        // additions are lit and deletions recede.
-        let grayscale = self.is_grayscale();
         Theme {
             is_dark: self.is_dark(),
             canvas: background,
@@ -270,18 +267,14 @@ impl Colors {
             inverse: foreground,
             on_inverse: background,
 
-            warning: hsla(self.yellow),
-            success: hsla(self.green),
-            favorite: hsla(self.yellow),
-            danger: hsla(self.red),
-            danger_soft: hsla(self.red).opacity(0.14),
+            warning,
+            success,
+            favorite: warning,
+            danger,
+            danger_soft: danger.opacity(0.14),
 
-            diff_added: if grayscale {
-                foreground
-            } else {
-                hsla(self.green)
-            },
-            diff_removed: if grayscale { muted } else { hsla(self.red) },
+            diff_added: success,
+            diff_removed: danger,
             monochrome: grayscale,
             syntax: Syntax {
                 keyword: hsla(self.magenta),
@@ -318,7 +311,7 @@ mod tests {
             (Some(0xf7768e), Some(0xff9e64), None)
         );
         let colors = colors.with_foot(foot);
-        assert!(!colors.theme().monochrome);
-        assert_eq!((colors.accent, colors.ansi[1]), (0x7aa2f7, 0xf7768e));
+        assert_eq!(colors.ansi[1], 0xf7768e);
+        assert_eq!(colors.theme().accent, hsla(ACCENT));
     }
 }

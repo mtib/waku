@@ -272,7 +272,8 @@ impl Palette {
     pub fn token(&self, class: TokenClass) -> Hsla {
         if self.monochrome {
             return match class {
-                TokenClass::Keyword | TokenClass::Function => self.text,
+                TokenClass::Keyword => self.accent,
+                TokenClass::Function => self.text,
                 TokenClass::Type | TokenClass::String => self.code_text.opacity(0.80),
                 TokenClass::Literal | TokenClass::Number => self.code_text.opacity(0.80),
                 TokenClass::Comment => self.ghost,
@@ -396,7 +397,7 @@ pub fn flatten(
             font: run_font,
             color: if run.style.code {
                 palette.code_text
-            } else if run.style.link.is_some() {
+            } else if run.style.link.is_some() && !palette.monochrome {
                 palette.accent
             } else {
                 base_color
