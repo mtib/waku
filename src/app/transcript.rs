@@ -782,8 +782,8 @@ pub(super) fn maintain_transcript_anchor(
     true
 }
 
-pub(super) const ACTIVITY_IMAGE_WIDTH: f32 = 300.0;
-pub(super) const ACTIVITY_IMAGE_HEIGHT: f32 = 200.0;
+pub(super) const ACTIVITY_IMAGE_WIDTH: f32 = 520.0;
+pub(super) const ACTIVITY_IMAGE_HEIGHT: f32 = 360.0;
 
 /// Interleave live turn blocks at the exact message boundary where their
 /// provider events arrived. `anchors[n] == 2` means block `n` renders after

@@ -2486,6 +2486,28 @@ impl Waku {
                     }
                     detail_card = detail_card.child(section_view);
                 }
+                // An image Read shows the file itself until its result arrives,
+                // and when it never does (a turn cut short). The image loads
+                // off the UI thread; a missing file just shows nothing.
+                if activity.image_urls.is_empty()
+                    && !self.daemon.is_remote()
+                    && let Some(path) = read_image_path(activity)
+                {
+                    let open_path = path.clone();
+                    detail_card = detail_card.child(
+                        img(path)
+                            .id(SharedString::from(format!("activity-file-image-{id}")))
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| {
+                                crate::platform::open_page_or_file(&open_path, cx)
+                            })
+                            .w(px(ACTIVITY_IMAGE_WIDTH))
+                            .max_w(gpui::relative(1.0))
+                            .max_h(px(ACTIVITY_IMAGE_HEIGHT))
+                            .mt(px(8.0))
+                            .object_fit(ObjectFit::Contain),
+                    );
+                }
                 for (image_index, image_url) in activity.image_urls.iter().enumerate() {
                     let image = self.image_for_reference(image_url, None, None, cx);
                     detail_card = detail_card.child(render_activity_image(
@@ -2818,6 +2840,21 @@ fn activity_scroll_guard(viewport: ActivityScrollViewport, live: bool) -> impl I
     .absolute()
     .w(px(0.0))
     .h(px(0.0))
+}
+
+/// The image file a file-read activity names, when it names one.
+fn read_image_path(activity: &ActivityItem) -> Option<std::path::PathBuf> {
+    if activity.kind != ActivityKind::FileRead {
+        return None;
+    }
+    let path = std::path::PathBuf::from(activity.display_target.as_deref()?.trim());
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    (path.is_absolute()
+        && matches!(
+            extension.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+        ))
+    .then_some(path)
 }
 
 fn render_activity_image(
