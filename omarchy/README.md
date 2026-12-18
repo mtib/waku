@@ -1,0 +1,37 @@
+# Waku for Omarchy
+
+A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patched for the
+[Omarchy](https://omarchy.org) desktop on aarch64 Linux.
+
+## What changes
+
+- **Look:** colours follow the active Omarchy theme (`~/.local/state/omarchy/current/theme/colors.toml`) and change
+  while Waku runs. Grey themes such as vantablack use a single orange accent, `#ff5a36`. Monospace everywhere,
+  square corners, no shadows.
+- **Terminal:** the built-in terminal uses the `[colors-dark]` overrides in `~/.config/foot/foot.ini` on dark themes.
+- **No browser surface:** on Linux it never had a web view, so it is gone from the right panel.
+- **Images in replies:** Markdown images from absolute paths, `~/` and `file://` URLs render inline. Clicking an
+  image opens it in its default app.
+- **Links:** `file://` links to `.html` and `.pdf` open as a Chromium app window on the current workspace
+  (`omarchy-launch-webapp`); other image links open in their default app. Plain paths still open the source viewer.
+- **Agents are told:** Claude Code and pi start with `--append-system-prompt` describing the above
+  (`crates/waku-core/src/agent_instructions.rs`). Text in `~/.waku/agent-instructions.md` replaces it.
+- **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
+
+## Build and install
+
+Waku's release tarball must already be installed in `~/.local/waku.app` (`curl -fsSL https://waku.sh/install.sh | sh`),
+at the version this branch is based on.
+
+```sh
+WAKU_BUILD_HOST=<x86_64 host with Docker> omarchy/build.sh   # cross-compiles waku and waku-daemon
+omarchy/install.sh                                           # then restart Waku
+omarchy/install.sh --restore                                 # back to the stock binaries and updater
+```
+
+`build.sh` runs `square.pl` on the build copy only, which strips rounded corners and shadows from the GPUI builder
+chains. Keeping that out of the commits makes rebasing onto a new upstream release simple:
+
+```sh
+git fetch upstream --tags && git rebase v<version> omarchy
+```
