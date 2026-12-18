@@ -255,6 +255,11 @@ impl PiDriver {
             .transpose()?;
         let mut command = crate::command_env::command(&binary);
         command.args(["--mode", "rpc", flavor.full_access_arg()]);
+        // Oh My Pi is a fork whose flags may drift; only plain pi is known to
+        // take this one.
+        if matches!(flavor, PiFlavor::Pi) {
+            command.args(["--append-system-prompt", &crate::agent_instructions::text()]);
+        }
         if flavor.skips_version_check_by_env() {
             command.env("PI_SKIP_VERSION_CHECK", "1");
         }

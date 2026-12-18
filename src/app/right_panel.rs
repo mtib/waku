@@ -19,6 +19,8 @@ pub(super) struct WorkingTreeEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum TranscriptLinkRoute {
+    /// A page, document or image: shown by its default app, not as source.
+    DefaultApp(PathBuf),
     ProjectFile(String),
     Finder(PathBuf),
     External,
@@ -143,6 +145,24 @@ fn transcript_link_route(target: &str, workspace: Option<&Path>) -> TranscriptLi
         return TranscriptLinkRoute::External;
     };
     let path = normalized_path(&path);
+    // Only links that name a file:// URL: a bare path to the same file is
+    // usually about its source.
+    let is_file_url = target
+        .trim()
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
+    let rich = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "html" | "htm" | "pdf" | "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp"
+            )
+        });
+    if rich && is_file_url {
+        return TranscriptLinkRoute::DefaultApp(path);
+    }
     if let Some(relative_path) =
         workspace.and_then(|workspace| workspace_relative_file_path(workspace, &path))
     {
@@ -1126,6 +1146,22 @@ mod tests {
             transcript_link_route("https://example.com/file.rs:12", Some(workspace)),
             TranscriptLinkRoute::External
         );
+
+        let page = workspace.join("mockups/today.html");
+        let page_url = url::Url::from_file_path(&page).expect("absolute file path");
+        assert_eq!(
+            transcript_link_route(page_url.as_str(), Some(workspace)),
+            TranscriptLinkRoute::DefaultApp(page.clone())
+        );
+        assert_eq!(
+            transcript_link_route(&page.to_string_lossy(), Some(workspace)),
+            TranscriptLinkRoute::ProjectFile(
+                Path::new("mockups")
+                    .join("today.html")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
     }
 
     /// Selection resolves rows by key, so a repeated key makes a drag jump
@@ -1751,6 +1787,14 @@ mod tests {
 impl Waku {
     pub(super) fn open_transcript_link(&mut self, target: &str, cx: &mut Context<Self>) -> bool {
         match transcript_link_route(target, self.selected_workspace_path()) {
+            TranscriptLinkRoute::DefaultApp(path) => {
+                if self.daemon.is_remote() {
+                    self.show_toast(tr!("errors.remote_host_path"));
+                    cx.notify();
+                } else {
+                    crate::platform::open_with_default_app(&path, cx);
+                }
+            }
             TranscriptLinkRoute::ProjectFile(relative_path) => {
                 self.open_right_panel_surface(RightPanelSurface::Files, cx);
                 self.open_right_panel_file(relative_path, cx);
@@ -2538,7 +2582,6 @@ impl Waku {
             let weak = cx.entity().downgrade();
             let existing_surfaces = self.right_panel_surfaces.clone();
             let options = [
-                RightPanelSurface::new_browser(),
                 RightPanelSurface::new_terminal(),
                 RightPanelSurface::Files,
                 RightPanelSurface::Diff,
@@ -2630,22 +2673,10 @@ impl Waku {
                             .flex()
                             .gap(px(8.0))
                             .child(self.render_right_panel_card(
-                                RightPanelSurface::new_browser(),
-                                tr!("right_panel.browser_description"),
-                                cx,
-                            ))
-                            .child(self.render_right_panel_card(
                                 RightPanelSurface::new_terminal(),
                                 tr!("right_panel.terminal_description"),
                                 cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .mt(px(8.0))
-                            .w_full()
-                            .flex()
-                            .gap(px(8.0))
+                            ))
                             .child(self.render_right_panel_card(
                                 RightPanelSurface::Files,
                                 tr!("right_panel.files_description"),

@@ -1566,19 +1566,45 @@ fn checkbox(checked: bool, ctx: &Ctx) -> AnyElement {
         .into_any_element()
 }
 
-/// An inline image. Data URLs decode in place; anything else is handed to GPUI
-/// to load. The alt text renders beneath as a caption when there is one, so a
-/// failed or slow load still says what it was.
+/// Where a Markdown image's bytes come from. GPUI reads a bare string that is
+/// not a URL as an embedded app asset, so local files need an explicit path.
+fn local_image_path(url: &str) -> Option<std::path::PathBuf> {
+    if url
+        .get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"))
+    {
+        return url::Url::parse(url).ok()?.to_file_path().ok();
+    }
+    if let Some(rest) = url.strip_prefix("~/") {
+        return Some(dirs::home_dir()?.join(rest));
+    }
+    let path = std::path::PathBuf::from(url);
+    path.is_absolute().then_some(path)
+}
+
+/// An inline image. Data URLs decode in place, local paths load from disk and
+/// web URLs are fetched by GPUI. The alt text renders beneath as a caption when
+/// there is one, so a failed or slow load still says what it was. Clicking a
+/// file or web image opens it full size in its default app.
 fn render_image(url: &str, alt: &str, ctx: &Ctx) -> AnyElement {
-    const MAX_HEIGHT: f32 = 320.0;
+    const MAX_HEIGHT: f32 = 420.0;
 
     let key = ctx.next_key();
     let id = SharedString::from(format!("image-{}-{}", key.row, key.index));
-    let image = match decode_data_url(url) {
-        Some(decoded) => img(decoded).id(id),
-        None => img(url.to_owned()).id(id),
+    let (image, openable) = match (decode_data_url(url), local_image_path(url)) {
+        (Some(decoded), _) => (img(decoded), false),
+        (None, Some(path)) => (img(path), true),
+        (None, None) => (img(url.to_owned()), true),
     };
+    let link_handler = ctx.link_handler.clone().filter(|_| openable);
+    let target = url.to_owned();
     div()
+        .id(id)
+        .when_some(link_handler, |element, handler| {
+            element
+                .cursor_pointer()
+                .on_click(move |_, window, cx| handler(&target, window, cx))
+        })
         .w_full()
         .min_w_0()
         .flex()

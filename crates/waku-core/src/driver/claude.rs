@@ -209,6 +209,7 @@ impl ClaudeDriver {
         if let Some(effort) = reasoning_effort.as_deref() {
             command.args(["--effort", effort]);
         }
+        command.args(["--append-system-prompt", &crate::agent_instructions::text()]);
         if resume_session_id.is_some() {
             command.args(["--resume", &session_id]);
         } else {
