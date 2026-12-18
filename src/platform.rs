@@ -369,6 +369,37 @@ pub fn open_with_default_app(path: &std::path::Path, cx: &gpui::App) {
     cx.open_with_system(path);
 }
 
+/// Open a page or document so it shows up where the user is looking.
+///
+/// A default-browser launch hands the file to Chromium's existing window,
+/// which may sit on another workspace. On Omarchy, pages and PDFs open as a
+/// web-app window instead: a new window, on the current workspace.
+pub fn open_page_or_file(path: &std::path::Path, cx: &gpui::App) {
+    const WEBAPP_LAUNCHER: &str = "/usr/share/omarchy/bin/omarchy-launch-webapp";
+    let is_page = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "html" | "htm" | "pdf"
+            )
+        });
+    let url = url::Url::from_file_path(path).ok();
+    match url {
+        Some(url) if is_page && std::path::Path::new(WEBAPP_LAUNCHER).exists() => {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = std::process::Command::new(WEBAPP_LAUNCHER)
+                        .arg(url.as_str())
+                        .status();
+                })
+                .detach();
+        }
+        _ => open_with_default_app(path, cx),
+    }
+}
+
 /// Decode the embedded desktop icon once. X11 consumes the RGBA pixels from
 /// `WindowOptions`; Wayland associates the window through `app_id` and its
 /// installed desktop entry.

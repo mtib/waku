@@ -1792,7 +1792,7 @@ impl Waku {
                     self.show_toast(tr!("errors.remote_host_path"));
                     cx.notify();
                 } else {
-                    crate::platform::open_with_default_app(&path, cx);
+                    crate::platform::open_page_or_file(&path, cx);
                 }
             }
             TranscriptLinkRoute::ProjectFile(relative_path) => {

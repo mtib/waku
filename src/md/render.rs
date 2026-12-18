@@ -1597,7 +1597,11 @@ fn render_image(url: &str, alt: &str, ctx: &Ctx) -> AnyElement {
         (None, None) => (img(url.to_owned()), true),
     };
     let link_handler = ctx.link_handler.clone().filter(|_| openable);
-    let target = url.to_owned();
+    // As a file:// URL, so the click always opens the image itself, even when
+    // a plain path into the project would open the source viewer.
+    let target = local_image_path(url)
+        .and_then(|path| url::Url::from_file_path(path).ok())
+        .map_or_else(|| url.to_owned(), String::from);
     div()
         .id(id)
         .when_some(link_handler, |element, handler| {
