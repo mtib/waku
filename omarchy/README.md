@@ -20,7 +20,7 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
   (`omarchy-launch-webapp`); other image links open in their default app. Plain paths still open the source viewer.
 - **Agents are told:** Claude Code and pi start with `--append-system-prompt` describing the above
   (`crates/waku-core/src/agent_instructions.rs`). Text in `~/.waku/agent-instructions.md` replaces it.
-- **Sessions without a project:** once started, they show no project chip under the composer and no folder or
+- **Sessions without a project:** once started, they show no project chip under the composer (and no checkout chip at all), and no folder or
   "No project" in the sidebar. "Local" is called "Primary checkout".
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 

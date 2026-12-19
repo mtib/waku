@@ -3505,7 +3505,9 @@ impl Waku {
                     .text_size(sp(12.5))
                     .line_height(sp(14.0))
                     .when(show_project, |row| row.child(project_selector))
-                    .child(worktree_selector)
+                    // A session without a project can only work in its own
+                    // folder, so there is no checkout to show or choose.
+                    .when(!projectless_selected, |row| row.child(worktree_selector))
                     .children(branch_selector)
                     .child(div().flex_1())
                     .children(usage_meter),
