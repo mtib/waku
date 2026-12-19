@@ -805,6 +805,9 @@ files.no_project_open: 尚未打开项目
 files.no_project_open_description: 打开一个项目即可浏览其中的文件
 files.no_project_is_open: 尚未打开项目
 files.unable_to_edit: "无法编辑此文件：%{error}"
+files.image_preview_unavailable: 无法预览图片
+files.image_preview_needs_local_workspace: 图片预览需要本地工作区
+files.open_image_in_default_app: 用默认应用打开
 files.could_not_save_opening: "无法保存 %{path}：文件仍在打开"
 files.could_not_save_read_only: "无法保存 %{path}：文件不可编辑"
 files.could_not_save: "无法保存 %{path}：%{error}"

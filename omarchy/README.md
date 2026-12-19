@@ -12,6 +12,8 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **No browser surface:** on Linux it never had a web view, so it is gone from the right panel.
 - **Images in replies:** Markdown images from absolute paths, `~/` and `file://` URLs render inline. Clicking an
   image opens it in its default app.
+- **Image files:** picking an image in the Files panel shows it, scaled down to fit, instead of failing to read it
+  as text. Clicking it opens it in its default app. Needs a local workspace.
 - **Links:** `file://` links to `.html` and `.pdf` open as a Chromium app window on the current workspace
   (`omarchy-launch-webapp`); other image links open in their default app. Plain paths still open the source viewer.
 - **Agents are told:** Claude Code and pi start with `--append-system-prompt` describing the above

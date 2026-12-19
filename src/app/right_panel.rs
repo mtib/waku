@@ -2894,24 +2894,31 @@ impl Waku {
     ) -> Div {
         let theme = Theme::current(cx);
         let file_tree_width = fitted_file_tree_width(panel_width, self.right_panel_file_tree_width);
-        let (editor_state, writable, _) =
-            self.ensure_right_panel_file_editor(&relative_path, window, cx);
 
+        // Images are shown, never read as text: decoding one as UTF-8 only
+        // ends in an error. No editor is created for them.
+        let is_image = image_preview::image_format_for_name(&relative_path).is_some();
         // Markdown files carry the global source/preview toggle; every other
         // language always shows source.
-        let is_markdown = file_highlighter_language(&relative_path) == "markdown";
+        let is_markdown = !is_image && file_highlighter_language(&relative_path) == "markdown";
         let preview = is_markdown && self.state.markdown_preview;
-        let body = if preview {
-            self.render_file_markdown_preview(&relative_path, &editor_state, cx)
+        let body = if is_image {
+            self.render_file_image_preview(&relative_path, cx)
         } else {
-            self.render_file_editor_body(
-                &relative_path,
-                &editor_state,
-                panel_width - file_tree_width,
-                writable,
-                window,
-                cx,
-            )
+            let (editor_state, writable, _) =
+                self.ensure_right_panel_file_editor(&relative_path, window, cx);
+            if preview {
+                self.render_file_markdown_preview(&relative_path, &editor_state, cx)
+            } else {
+                self.render_file_editor_body(
+                    &relative_path,
+                    &editor_state,
+                    panel_width - file_tree_width,
+                    writable,
+                    window,
+                    cx,
+                )
+            }
         };
         let preview_toggle = is_markdown.then(|| {
             let focus = self.transcript_control_focus("file-markdown-preview-toggle", cx);
@@ -2997,6 +3004,96 @@ impl Waku {
                         PanelResizeTarget::FileTree,
                         cx,
                     )),
+            )
+    }
+
+    /// An image file in the Files surface: scaled down to fit, never up, with
+    /// its name beneath. GPUI loads a `PathBuf` source off the UI thread, so
+    /// the frame does no I/O; the path is joined lexically. Clicking opens it
+    /// in the default app. Remote workspaces live on the daemon host, which
+    /// the desktop cannot load from.
+    fn render_file_image_preview(&self, relative_path: &str, cx: &mut Context<Self>) -> Div {
+        let theme = Theme::current(cx);
+        let workspace = self.selected_workspace_path();
+        let (Some(workspace), false) = (workspace, self.daemon.is_remote()) else {
+            return self.render_right_panel_empty_message(
+                tr!("files.image_preview_unavailable"),
+                tr!("files.image_preview_needs_local_workspace"),
+                cx,
+            );
+        };
+        let path = workspace.join(relative_path);
+        let file_name = Path::new(relative_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(relative_path)
+            .to_owned();
+        let unavailable_color = theme.text_tertiary;
+        let focus = self.transcript_control_focus("file-image-preview", cx);
+        let click_path = path.clone();
+        let key_path = path.clone();
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .p(px(16.0))
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "file-image-preview-{relative_path}"
+                    )))
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .focus_visible(|style| style.border_1().border_color(theme.accent))
+                    .child(
+                        img(path)
+                            .size_full()
+                            .object_fit(ObjectFit::ScaleDown)
+                            .with_fallback(move || {
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(8.0))
+                                    .text_size(sp(12.5))
+                                    .text_color(unavailable_color)
+                                    .child(icon("icons/alert.svg", 18.0, unavailable_color))
+                                    .child(tr_cow!("attachments.preview_unavailable"))
+                                    .into_any_element()
+                            }),
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::new(tr!("files.open_image_in_default_app")).build(window, cx)
+                    })
+                    .on_click(move |_, _, cx| {
+                        crate::platform::open_page_or_file(&click_path, cx);
+                    })
+                    .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            crate::platform::open_page_or_file(&key_path, cx);
+                            cx.stop_propagation();
+                        }
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .text_center()
+                    .truncate()
+                    .text_size(sp(12.0))
+                    .text_color(theme.text_tertiary)
+                    .child(file_name),
             )
     }
 

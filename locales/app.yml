@@ -1650,6 +1650,12 @@ files.no_project_is_open:
   en: No project is open
 files.unable_to_edit:
   en: "Unable to edit this file: %{error}"
+files.image_preview_unavailable:
+  en: Image preview unavailable
+files.image_preview_needs_local_workspace:
+  en: Image previews need a local workspace
+files.open_image_in_default_app:
+  en: Open in default app
 files.could_not_save_opening:
   en: "Could not save %{path}: still opening"
 files.could_not_save_read_only:
