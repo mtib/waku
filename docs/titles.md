@@ -241,15 +241,22 @@ changes) and several providers have none.
 
 - **Who:** a one-shot Claude Code run in the daemon
   ([`session_title::generate`](../crates/waku-core/src/session_title.rs),
-  `WorkspaceOperation::GenerateSessionTitle`): `--print`, Haiku 4.5 at effort
+  `WorkspaceOperation::GenerateSessionTitle`): `--print`, Claude Code's
+  `haiku` alias (the newest Haiku, `claude-haiku-5-5` on 2026-12-19) at effort
   `low`, no tools, no slash commands, no session persistence, no MCP servers
   (`--strict-mcp-config`: about 2 s instead of 4 s), started in the temp
   directory so no project instructions load. It needs the Claude probe to
   have found a binary; otherwise nothing happens.
-- **Input:** an excerpt built in [session_titles.rs](../src/app/session_titles.rs):
-  the current generated title when renaming, the first request (1,500
-  characters), and up to the 8 most recent messages (1,000 characters each,
-  6,000 in total). Output is normalized to at most 59 characters.
+- **Input:** an excerpt built in [session_titles.rs](../src/app/session_titles.rs),
+  wrapped in `<session>` tags: the session's project, the names and projects
+  of the 20 most recently active other named sessions (the ones the user
+  named marked `*`), the current generated title when renaming, the first
+  request (1,500 characters), and up to the 8 most recent messages (1,000
+  characters each, 6,000 in total). The system prompt says never to answer
+  the conversation (without that, Haiku answered instruction-like prompts),
+  to match the style of the user's own names, and to continue a naming
+  scheme that related sessions share (`orbit fe: …` / `orbit be: …`).
+  Output is normalized to at most 59 characters.
 - **When:** 10 seconds after the first prompt or when the first turn
   settles, whichever comes first; then at the end of a turn once the session
   has run at least 4 more turns and 15 minutes since the last generated

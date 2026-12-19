@@ -34,6 +34,9 @@ const FIRST_PROMPT_CHARS: usize = 1_500;
 const RECENT_MESSAGES: usize = 8;
 const RECENT_MESSAGE_CHARS: usize = 1_000;
 const RECENT_TOTAL_CHARS: usize = 6_000;
+/// Other sessions' names shown to the generator, newest first, so it can
+/// match the user's naming style and continue a scheme they started.
+const OTHER_SESSIONS: usize = 20;
 
 #[derive(Default)]
 pub(super) struct SessionTitles {
@@ -141,13 +144,16 @@ impl Waku {
         else {
             return;
         };
-        let Some(context) = self
+        let Some(session) = self
             .state
             .sessions
             .iter()
             .find(|session| session.id == session_id)
-            .and_then(title_context)
         else {
+            return;
+        };
+        let neighbours = self.title_neighbours(session);
+        let Some(context) = title_context(session, &neighbours) else {
             return;
         };
         let job = self.session_titles.sessions.entry(session_id).or_default();
@@ -205,10 +211,61 @@ impl Waku {
     }
 }
 
-/// The excerpt the title generator sees: the current generated title (so a
-/// rename keeps it when it still fits), the first request, and the most
+/// What the generator is told about the rest of the sidebar.
+struct TitleNeighbours {
+    /// This session's project name, `None` without a project.
+    project: Option<String>,
+    others: Vec<OtherSession>,
+}
+
+struct OtherSession {
+    title: String,
+    project: Option<String>,
+    named_by_user: bool,
+}
+
+impl Waku {
+    fn project_label(&self, project_id: Uuid) -> Option<String> {
+        self.state
+            .projects
+            .iter()
+            .find(|project| project.id == project_id)
+            .filter(|project| !project.is_projectless())
+            .map(|project| project.name.clone())
+    }
+
+    /// The most recently active other sessions that have a name.
+    fn title_neighbours(&self, session: &AgentSession) -> TitleNeighbours {
+        let mut others = self
+            .state
+            .sessions
+            .iter()
+            .filter(|other| other.id != session.id)
+            .filter(|other| other.display_title() != AgentSession::DEFAULT_TITLE)
+            .collect::<Vec<_>>();
+        others.sort_by_key(|other| {
+            std::cmp::Reverse(other.last_reply_at.unwrap_or(other.updated_at))
+        });
+        TitleNeighbours {
+            project: self.project_label(session.project_id),
+            others: others
+                .into_iter()
+                .take(OTHER_SESSIONS)
+                .map(|other| OtherSession {
+                    title: other.display_title().to_owned(),
+                    project: self.project_label(other.project_id),
+                    named_by_user: !other.accepts_generated_title(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The excerpt the title generator sees: the user's other session names and
+/// projects (for style and naming schemes), the current generated title (so
+/// a rename keeps it when it still fits), the first request, and the most
 /// recent messages within a fixed budget.
-fn title_context(session: &AgentSession) -> Option<String> {
+fn title_context(session: &AgentSession, neighbours: &TitleNeighbours) -> Option<String> {
     let conversation = session
         .messages
         .iter()
@@ -219,6 +276,20 @@ fn title_context(session: &AgentSession) -> Option<String> {
         .iter()
         .position(|message| message.role == MessageRole::User)?;
     let mut text = String::new();
+    text.push_str("Project of this session: ");
+    text.push_str(neighbours.project.as_deref().unwrap_or("none"));
+    text.push_str("\n\n");
+    if !neighbours.others.is_empty() {
+        text.push_str("Other recent sessions, newest first (* = named by the person):\n");
+        for other in &neighbours.others {
+            text.push_str(if other.named_by_user { "* " } else { "  " });
+            text.push_str(&other.title);
+            text.push_str(" (project: ");
+            text.push_str(other.project.as_deref().unwrap_or("none"));
+            text.push_str(")\n");
+        }
+        text.push('\n');
+    }
     if session.title_generation.is_some()
         && let Some(current) = session.auto_title.as_deref()
     {
@@ -327,8 +398,26 @@ mod tests {
             ("now the sidebar", "working on it"),
         ]);
         session.apply_generated_title("Build host setup", 1);
-        let context = title_context(&session).unwrap();
-        assert!(context.starts_with("Current title: Build host setup"));
+        let neighbours = TitleNeighbours {
+            project: Some("waku".into()),
+            others: vec![
+                OtherSession {
+                    title: "orbit fe".into(),
+                    project: Some("orbit".into()),
+                    named_by_user: true,
+                },
+                OtherSession {
+                    title: "Generated one".into(),
+                    project: None,
+                    named_by_user: false,
+                },
+            ],
+        };
+        let context = title_context(&session, &neighbours).unwrap();
+        assert!(context.starts_with("Project of this session: waku\n"));
+        assert!(context.contains("* orbit fe (project: orbit)\n"));
+        assert!(context.contains("  Generated one (project: none)\n"));
+        assert!(context.contains("Current title: Build host setup"));
         assert!(context.contains("First request:\nSet up the build host"));
         assert!(context.ends_with("Agent: working on it"));
         assert!(context.contains("User: now the sidebar"));

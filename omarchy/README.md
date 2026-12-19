@@ -23,7 +23,8 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **Sessions without a project:** once started, they show no project chip under the composer (and no checkout chip at all), and no folder or
   "No project" in the sidebar. "Local" is called "Primary checkout".
 - **Session titles:** sessions you have not renamed get a title (under 60 characters) from a one-shot
-  `claude --print` on Haiku, 10 seconds after the first prompt or when the first turn ends, whichever is first.
+  `claude --print` on the newest Haiku, matching the style of your own session names and continuing a naming scheme
+  you started (`orbit fe: …`, `orbit be: …`), 10 seconds after the first prompt or when the first turn ends, whichever is first.
   Long sessions are renamed from their recent messages after 4 more turns and 15 minutes. Provider titles no
   longer replace a generated one; a rename of your own always wins. Needs Claude Code installed.
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
