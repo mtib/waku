@@ -352,6 +352,29 @@ fn sidebar_session_row_index(rows: &[SidebarRow], session_id: Uuid) -> Option<us
         .position(|row| *row == SidebarRow::Session(session_id))
 }
 
+/// The session row next to `current` in `rows`, or the nearest end when
+/// `current` is not listed (a fresh draft, or a session in a collapsed group).
+fn adjacent_sidebar_session(
+    rows: &[SidebarRow],
+    current: Option<Uuid>,
+    backward: bool,
+) -> Option<Uuid> {
+    let sessions: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| match row {
+            SidebarRow::Session(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let index = current.and_then(|current| sessions.iter().position(|id| *id == current));
+    match (index, backward) {
+        (Some(index), true) => sessions.get(index.saturating_sub(1)).copied(),
+        (Some(index), false) => sessions.get(index + 1).or_else(|| sessions.last()).copied(),
+        (None, true) => sessions.last().copied(),
+        (None, false) => sessions.first().copied(),
+    }
+}
+
 fn sidebar_row_height(row: SidebarRow) -> Pixels {
     px(match row {
         SidebarRow::Search => SIDEBAR_ACTION_ROW_HEIGHT + SIDEBAR_SEARCH_BOTTOM_GAP,
@@ -1135,6 +1158,44 @@ impl Waku {
                     }),
             )
             .child(self.render_sidebar_footer(cx))
+    }
+
+    pub(super) fn select_previous_sidebar_session_action(
+        &mut self,
+        _: &SelectPreviousSidebarSession,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_sidebar_session(true, cx);
+    }
+
+    pub(super) fn select_next_sidebar_session_action(
+        &mut self,
+        _: &SelectNextSidebarSession,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_sidebar_session(false, cx);
+    }
+
+    /// Opens the session above or below the current one in the sidebar's
+    /// visible order, skipping headers, spacers and collapsed groups. Stops at
+    /// the ends. A session still hydrating counts as current, so repeated
+    /// presses keep stepping instead of restarting from the old one.
+    fn step_sidebar_session(&mut self, backward: bool, cx: &mut Context<Self>) {
+        let rows = self.sidebar_rows_cached(Local::now().date_naive(), unix_time());
+        let current = self
+            .pending_session_activation
+            .as_ref()
+            .map(|pending| pending.session_id)
+            .or(self.state.selected_session);
+        let Some(target) = adjacent_sidebar_session(&rows, current, backward) else {
+            return;
+        };
+        if current == Some(target) {
+            return;
+        }
+        self.select_session(target, cx);
     }
 
     /// Keep a newly selected task visible without disturbing the sidebar when
@@ -2386,6 +2447,29 @@ mod tests {
             let session_date = NaiveDate::from_ymd_opt(year, month, day).unwrap();
             assert_eq!(session_date_group_for_dates(session_date, today), expected);
         }
+    }
+
+    #[test]
+    fn sidebar_session_steps_skip_non_session_rows_and_stop_at_ends() {
+        let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
+        let group = SidebarGroup::Updated(SessionDateGroup::Today);
+        let rows = [
+            SidebarRow::Search,
+            SidebarRow::Header(group),
+            SidebarRow::Session(a),
+            SidebarRow::ShowMore(group),
+            SidebarRow::GroupSpacer,
+            SidebarRow::Header(group),
+            SidebarRow::Session(b),
+            SidebarRow::Session(c),
+        ];
+        assert_eq!(adjacent_sidebar_session(&rows, Some(a), false), Some(b));
+        assert_eq!(adjacent_sidebar_session(&rows, Some(b), true), Some(a));
+        assert_eq!(adjacent_sidebar_session(&rows, Some(a), true), Some(a));
+        assert_eq!(adjacent_sidebar_session(&rows, Some(c), false), Some(c));
+        assert_eq!(adjacent_sidebar_session(&rows, None, false), Some(a));
+        assert_eq!(adjacent_sidebar_session(&rows, None, true), Some(c));
+        assert_eq!(adjacent_sidebar_session(&[], None, false), None);
     }
 
     #[test]

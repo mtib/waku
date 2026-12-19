@@ -76,6 +76,8 @@ actions!(
         NavigateForward,
         SwitchTaskForward,
         SwitchTaskBackward,
+        SelectPreviousSidebarSession,
+        SelectNextSidebarSession,
         SelectFirstTask,
         SelectLastTask,
         ConfirmTaskSwitch,
@@ -245,6 +247,11 @@ pub fn run() {
                 KeyBinding::new("ctrl-tab", SwitchTaskForward, Some("Waku")),
                 KeyBinding::new("ctrl-shift-tab", SwitchTaskBackward, Some("Waku")),
                 KeyBinding::new("ctrl-escape", CancelTaskSwitch, Some("Waku")),
+                // Steps the open session through the sidebar's visible order.
+                // Text inputs leave ctrl-up/down unbound, and the terminal
+                // consumes its own keys before bindings dispatch.
+                KeyBinding::new("ctrl-up", SelectPreviousSidebarSession, Some("Waku")),
+                KeyBinding::new("ctrl-down", SelectNextSidebarSession, Some("Waku")),
                 KeyBinding::new("ctrl-shift-escape", CancelTaskSwitch, Some("Waku")),
                 KeyBinding::new("down", SwitchTaskForward, Some("TaskSwitcher")),
                 KeyBinding::new("right", SwitchTaskForward, Some("TaskSwitcher")),

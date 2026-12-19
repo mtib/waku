@@ -285,6 +285,8 @@ impl Render for Waku {
         let content = div()
             .key_context("Waku")
             .on_action(cx.listener(Self::close_window_or_right_panel_tab_action))
+            .on_action(cx.listener(Self::select_previous_sidebar_session_action))
+            .on_action(cx.listener(Self::select_next_sidebar_session_action))
             .on_action(cx.listener(Self::new_session_action))
             .on_action(cx.listener(Self::new_project_action))
             .on_action(cx.listener(Self::open_settings_action))
