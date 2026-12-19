@@ -3401,6 +3401,9 @@ impl Waku {
             .disabled(!can_configure_workspace)
             .selected(can_configure_workspace && project_handle.is_open())
             .max_w(px(190.0));
+        // Once a session without a project has started, there is no project to
+        // show or choose, so the chip goes away.
+        let show_project = can_configure_workspace || !projectless_selected;
         let project_selector = if can_configure_workspace {
             self.render_project_picker(
                 project_trigger,
@@ -3501,7 +3504,7 @@ impl Waku {
                     .tab_stop(false)
                     .text_size(sp(12.5))
                     .line_height(sp(14.0))
-                    .child(project_selector)
+                    .when(show_project, |row| row.child(project_selector))
                     .child(worktree_selector)
                     .children(branch_selector)
                     .child(div().flex_1())

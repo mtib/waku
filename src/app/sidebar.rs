@@ -1887,6 +1887,10 @@ impl Waku {
                             .cloned()
                     })
                 })
+        } else if project.is_some_and(Project::is_projectless) {
+            // A session without a project has nothing to name here; the row
+            // keeps just its time.
+            None
         } else {
             Some(SharedString::from(
                 project
