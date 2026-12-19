@@ -27,10 +27,12 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 Waku's release tarball must already be installed in `~/.local/waku.app` (`curl -fsSL https://waku.sh/install.sh | sh`),
 at the version this branch is based on.
 
+Put `WAKU_BUILD_HOST=<x86_64 ssh host with Docker>` in `omarchy/local.env` (gitignored) or the environment.
+
 ```sh
-WAKU_BUILD_HOST=<x86_64 host with Docker> omarchy/build.sh   # cross-compiles waku and waku-daemon
-omarchy/install.sh                                           # then restart Waku
-omarchy/install.sh --restore                                 # back to the stock binaries and updater
+omarchy/build.sh               # cross-compiles waku and waku-daemon on $WAKU_BUILD_HOST
+omarchy/install.sh             # then restart Waku
+omarchy/install.sh --restore   # back to the stock binaries and updater
 ```
 
 `build.sh` runs `square.pl` on the build copy only, which strips rounded corners and shadows from the GPUI builder

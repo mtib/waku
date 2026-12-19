@@ -39,10 +39,10 @@ the upstream guidance further down still applies unless it is overridden here.
 - Never compile or test this workspace on the user's laptop: it has 8 GB of RAM
   and a local `cargo` run froze it. No `cargo build`, `cargo test`, `cargo check`
   or `bun run dev` here. `cargo fmt` is fine.
-- Builds run on an x86_64 Docker host over ssh:
-  `WAKU_BUILD_HOST=<host> omarchy/build.sh` cross-compiles `waku` and
-  `waku-daemon` for aarch64 into `omarchy/out/` (a few minutes). The user keeps
-  a local wrapper with the host filled in; ask if you don't know it.
+- Builds run on an x86_64 Docker host over ssh: `omarchy/build.sh`
+  cross-compiles `waku` and `waku-daemon` for aarch64 into `omarchy/out/` (a few
+  minutes). The host comes from `WAKU_BUILD_HOST`, which the user's checkout sets
+  in the gitignored `omarchy/local.env`; use the same host for the checks below.
 - Checks run on the same host in a native x86_64 container (Rust 1.96+, Git
   2.40+, so Debian trixie or newer, with the Linux packages from
   `CONTRIBUTING.md`): `cargo fmt --check` for the crates listed there,
