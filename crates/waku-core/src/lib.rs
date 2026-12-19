@@ -50,6 +50,7 @@ pub mod opencode_session;
 pub mod persistence;
 pub mod pi_session;
 pub mod projectless;
+pub mod session_title;
 pub mod settings;
 pub mod skills;
 mod slash_command_catalog;

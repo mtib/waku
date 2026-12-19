@@ -1263,6 +1263,7 @@ impl StateStore {
         session.context_window = stored.context_window;
         session.context_usage = stored.context_usage;
         session.runtime_event_cursor = stored.runtime_event_cursor;
+        session.title_generation = stored.title_generation;
 
         let mut statement = connection
             .prepare(
@@ -1535,6 +1536,8 @@ fn session_skeleton(row: SessionColumns) -> Option<AgentSession> {
         id: Uuid::parse_str(&id).ok()?,
         title,
         auto_title,
+        // Lives in the detail blob; restored by `hydrate`.
+        title_generation: None,
         project_id: Uuid::parse_str(&project_id).ok()?,
         workspace: SessionWorkspace::Local,
         provider: serde_json::from_value(serde_json::Value::String(provider)).ok()?,

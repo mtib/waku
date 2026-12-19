@@ -233,6 +233,37 @@ Cursor has no title path. It shows the truncated-prompt fallback for the life
 of the session. It shares the `session_info_update` handler Kimi uses, but there
 is no evidence in Cursor's protocol traffic that it ever sends one.
 
+## Waku-generated titles (omarchy fork)
+
+This fork also names sessions itself, for every provider, because provider
+titles are often thin (Claude's comes from the first prompt only and never
+changes) and several providers have none.
+
+- **Who:** a one-shot Claude Code run in the daemon
+  ([`session_title::generate`](../crates/waku-core/src/session_title.rs),
+  `WorkspaceOperation::GenerateSessionTitle`): `--print`, Haiku 4.5 at effort
+  `low`, no tools, no slash commands, no session persistence, no MCP servers
+  (`--strict-mcp-config`: about 2 s instead of 4 s), started in the temp
+  directory so no project instructions load. It needs the Claude probe to
+  have found a binary; otherwise nothing happens.
+- **Input:** an excerpt built in [session_titles.rs](../src/app/session_titles.rs):
+  the current generated title when renaming, the first request (1,500
+  characters), and up to the 8 most recent messages (1,000 characters each,
+  6,000 in total). Output is normalized to at most 59 characters.
+- **When:** 10 seconds after the first prompt or when the first turn
+  settles, whichever comes first; then at the end of a turn once the session
+  has run at least 4 more turns and 15 minutes since the last generated
+  title. The 10-second clock runs from the first prompt's timestamp, so a
+  session started by another client (the pendant launcher, the web client)
+  is titled on the same schedule once this desktop attaches to it.
+- **Who wins:** the generated title is stored in `auto_title`, and
+  `title_generation` (turn count and time, kept in the session's detail
+  JSON) marks it, so `set_auto_title` ignores provider titles from then on.
+  Until the first generated title arrives, the prompt fallback and provider
+  titles show as before. A user rename (`title`) beats both, and a session
+  the user has named is never sent to the generator.
+- **Failure:** logged and ignored. The next settled turn tries again.
+
 ## Adding a provider
 
 In order of preference:

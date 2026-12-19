@@ -126,6 +126,12 @@ pub fn execute(operation: WorkspaceOperation) -> anyhow::Result<WorkspaceResult>
         } => WorkspaceResult::CommitMessage {
             message: crate::git_commit::generate_message(&cwd, include_unstaged, &invocation)?,
         },
+        WorkspaceOperation::GenerateSessionTitle {
+            invocation,
+            context,
+        } => WorkspaceResult::SessionTitle {
+            title: crate::session_title::generate(&invocation, &context)?,
+        },
         WorkspaceOperation::Commit {
             cwd,
             message,

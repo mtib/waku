@@ -1052,6 +1052,8 @@ pub struct Waku {
     /// Session details currently being fetched from the daemon. Sidebar rows
     /// stay usable while the selected transcript hydrates asynchronously.
     session_hydrations: HashSet<Uuid>,
+    /// Waku-generated titles for sessions the user has not named.
+    session_titles: session_titles::SessionTitles,
     /// Selection is committed only after this target's transcript arrives, so
     /// the currently visible task stays intact during daemon latency.
     pending_session_activation: Option<PendingSessionActivation>,
@@ -1635,6 +1637,7 @@ mod project_picker;
 mod render;
 mod right_panel;
 mod runtime;
+mod session_titles;
 mod sessions;
 mod settings;
 mod sidebar;
@@ -2752,6 +2755,7 @@ impl Waku {
                 daemon,
                 daemon_hostname,
                 session_hydrations: HashSet::new(),
+                session_titles: Default::default(),
                 pending_session_activation: None,
                 analytics,
                 state,

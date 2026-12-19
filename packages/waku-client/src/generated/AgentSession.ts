@@ -11,6 +11,7 @@ import type { RuntimeMode } from "./RuntimeMode";
 import type { SessionStatus } from "./SessionStatus";
 import type { SessionWorkspace } from "./SessionWorkspace";
 import type { ThreadGoal } from "./ThreadGoal";
+import type { TitleGeneration } from "./TitleGeneration";
 import type { TranscriptBlock } from "./TranscriptBlock";
 
 export type AgentSession = { id: string,
@@ -23,7 +24,14 @@ title: string,
  * Best-effort title supplied by the provider, or derived locally from the
  * first prompt until the provider reports a better one.
  */
-auto_title?: string | null, project_id: string,
+auto_title?: string | null,
+/**
+ * Set when [`Self::auto_title`] was written by Waku's own title
+ * generator rather than the provider. Provider titles no longer replace
+ * it, and the generator uses it to decide when to rename the session
+ * again.
+ */
+title_generation?: TitleGeneration | null, project_id: string,
 /**
  * Local project checkout or an isolated Git worktree for this task.
  */

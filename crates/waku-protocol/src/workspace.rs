@@ -117,6 +117,12 @@ pub enum WorkspaceOperation {
         include_unstaged: bool,
         invocation: AgentInvocation,
     },
+    /// Name a session from an excerpt of its conversation with a one-shot,
+    /// tool-less agent run. Only Claude Code is supported.
+    GenerateSessionTitle {
+        invocation: AgentInvocation,
+        context: String,
+    },
     Commit {
         #[ts(type = "string")]
         cwd: PathBuf,
@@ -236,6 +242,9 @@ pub enum WorkspaceResult {
     },
     CommitMessage {
         message: String,
+    },
+    SessionTitle {
+        title: String,
     },
     Checkpoint {
         checkpoint: Checkpoint,

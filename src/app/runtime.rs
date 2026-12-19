@@ -140,6 +140,11 @@ pub(super) fn merge_remote_session_catalog(
         if let Some(local) = local.iter_mut().find(|session| session.id == remote.id) {
             local.title = remote.title;
             local.auto_title = remote.auto_title;
+            // A list projection loaded from columns does not know the
+            // marker; keep the local one until a client has it again.
+            if remote.title_generation.is_some() {
+                local.title_generation = remote.title_generation;
+            }
             local.project_id = remote.project_id;
             local.provider = remote.provider;
             local.model = remote.model;
@@ -1008,6 +1013,7 @@ impl Waku {
             self.background_work.remove(session_id);
             self.remove_right_panel_session_state(*session_id);
             self.task_switcher.remove(*session_id);
+            self.session_titles.forget(*session_id);
         }
         self.state.projects = snapshot.projects;
 
@@ -3598,6 +3604,8 @@ impl Waku {
         let mut persisted_state_changed = false;
         let mut force_save = false;
         let mut selected_changed = false;
+        let mut title_prompts = Vec::new();
+        let mut title_turns_settled = Vec::new();
         for session_id in session_ids {
             let Some(mut runtime) = self.runtimes.remove(&session_id) else {
                 continue;
@@ -3655,6 +3663,13 @@ impl Waku {
                 } else {
                     runtime_changed = true;
                 }
+                match event {
+                    DriverEvent::PromptSubmitted { .. } | DriverEvent::TurnStarted => {
+                        title_prompts.push(session_id)
+                    }
+                    DriverEvent::TurnFinished { .. } => title_turns_settled.push(session_id),
+                    _ => {}
+                }
                 keep_runtime &= self.handle_driver_event(session_id, &mut runtime, event, true, cx);
                 if !keep_runtime {
                     break;
@@ -3690,6 +3705,12 @@ impl Waku {
         }
         if selected_changed {
             self.remeasure_transcript_tail();
+        }
+        for session_id in title_prompts {
+            self.arm_first_session_title(session_id, cx);
+        }
+        for session_id in title_turns_settled {
+            self.session_title_after_turn(session_id, cx);
         }
         if self.stream_state_dirty
             && (force_save || self.last_stream_save.elapsed() >= STREAM_SAVE_INTERVAL)

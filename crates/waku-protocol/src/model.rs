@@ -935,6 +935,15 @@ pub struct RuntimeEventCursor {
     pub sequence: u64,
 }
 
+/// When Waku last generated a session's title.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+pub struct TitleGeneration {
+    /// Turns the session had when the title was generated.
+    pub turn_count: usize,
+    /// Unix seconds.
+    pub at: u64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 pub struct AgentSession {
     pub id: Uuid,
@@ -945,6 +954,12 @@ pub struct AgentSession {
     /// first prompt until the provider reports a better one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_title: Option<String>,
+    /// Set when [`Self::auto_title`] was written by Waku's own title
+    /// generator rather than the provider. Provider titles no longer replace
+    /// it, and the generator uses it to decide when to rename the session
+    /// again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_generation: Option<TitleGeneration>,
     pub project_id: Uuid,
     /// Local project checkout or an isolated Git worktree for this task.
     #[serde(default, skip_serializing_if = "SessionWorkspace::is_local")]
@@ -1030,6 +1045,7 @@ impl AgentSession {
             id: Uuid::new_v4(),
             title: Self::DEFAULT_TITLE.to_owned(),
             auto_title: None,
+            title_generation: None,
             project_id,
             workspace: SessionWorkspace::Local,
             provider,
@@ -1067,6 +1083,7 @@ impl AgentSession {
             id: self.id,
             title: self.title.clone(),
             auto_title: self.auto_title.clone(),
+            title_generation: self.title_generation,
             project_id: self.project_id,
             workspace: SessionWorkspace::Local,
             provider: self.provider,
@@ -1189,8 +1206,13 @@ impl AgentSession {
     }
 
     /// Replaces the provider-owned title without disturbing an explicit user
-    /// title. Returns whether the stored fallback changed.
+    /// title. Returns whether the stored fallback changed. Once Waku has
+    /// generated a title ([`Self::title_generation`]), provider titles are
+    /// ignored so they cannot undo it.
     pub fn set_auto_title(&mut self, title: Option<String>) -> bool {
+        if self.title_generation.is_some() {
+            return false;
+        }
         let title = title.and_then(|title| {
             let title = title.trim();
             (!title.is_empty()).then(|| title.to_owned())
@@ -1200,6 +1222,29 @@ impl AgentSession {
         }
         self.auto_title = title;
         self.updated_at = unix_time();
+        true
+    }
+
+    /// Whether the user has not named this session, so Waku may name it.
+    pub fn accepts_generated_title(&self) -> bool {
+        self.title == Self::DEFAULT_TITLE || self.title.trim().is_empty()
+    }
+
+    /// Stores a title from Waku's generator unless the user has named the
+    /// session meanwhile. Returns whether anything changed.
+    pub fn apply_generated_title(&mut self, title: &str, at: u64) -> bool {
+        let title = title.trim();
+        if title.is_empty() || !self.accepts_generated_title() {
+            return false;
+        }
+        self.title_generation = Some(TitleGeneration {
+            turn_count: self.turns.len(),
+            at,
+        });
+        if self.auto_title.as_deref() != Some(title) {
+            self.auto_title = Some(title.to_owned());
+            self.updated_at = unix_time();
+        }
         true
     }
 
@@ -1470,6 +1515,7 @@ impl AgentSession {
             .retain(|message| message.turn_id != Some(turn_id));
         if self.messages.is_empty() {
             self.auto_title = None;
+            self.title_generation = None;
         }
     }
 
