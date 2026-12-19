@@ -1,17 +1,80 @@
-# Waku development guidance
+# Waku development guidance (Omarchy fork)
+
+This checkout is a personal fork of [egoist/waku](https://github.com/egoist/waku)
+for one user's Omarchy (Arch Linux ARM, Hyprland) laptop. Read this section first;
+the upstream guidance further down still applies unless it is overridden here.
+
+## This fork
+
+- Remotes: `origin` is the fork (mtib/waku), `upstream` is egoist/waku.
+- Branches:
+  - `omarchy` (default): every personal change, as commits on top of an upstream
+    release tag. Work here unless told otherwise. Commit and push to `origin`
+    when a change is done; this is a personal fork, so no pull requests.
+  - `main`: tracks `upstream/main`. Never commit to it.
+  - `fix/*`: one upstream bug fix each, branched from `upstream/main`, for a pull
+    request into egoist/waku. See "Upstream pull requests".
+- Updating to a new upstream release: install the stock release first (the UI
+  and daemon must match), then `git fetch upstream --tags`, rebase `omarchy`
+  onto the tag, rebuild, and `git push --force-with-lease`.
+- What the fork changes is listed in `omarchy/README.md`. Add a bullet there for
+  every user-visible change.
+- Where the fork's features live:
+  - Theme from the active Omarchy theme, live reload: `src/theme/omarchy.rs`.
+  - Agent instructions appended to Claude Code and pi:
+    `crates/waku-core/src/agent_instructions.rs` (replaced at runtime by
+    `~/.waku/agent-instructions.md` when that file exists). Keep it in sync with
+    what the transcript can actually render and open.
+  - Rich links and images: `transcript_link_route` in `src/app/right_panel.rs`,
+    `render_image` in `src/md/render.rs`, `open_page_or_file` in
+    `src/platform.rs`.
+- Look: monospace everywhere, square corners, no shadows, one accent. Corners
+  and shadows are removed at build time by `omarchy/square.pl`, so leave
+  upstream's `.rounded(...)`/`.shadow(...)` calls alone (rebases stay clean) and
+  never rely on rounding for layout. Take colours from `Theme`, never hard-code
+  them.
 
 ## Development runtime
 
-- Assume `bun ./scripts/dev.ts` is already running and owns the current
-  `Waku Debug.app` process. Source changes are rebuilt, signed, and relaunched
-  automatically. Only run it yourself if not already launched.
-- During normal development and UI validation, do not run
-  `scripts/bundle.sh debug`, start a second watcher, or manually quit/relaunch
-  `Waku Debug.app`. Quitting the app also stops the watcher.
-- After an edit, wait for the watcher to finish its successful rebuild and
-  validate the freshly relaunched debug app. Only start or recover the watcher
-  manually when it is confirmed unavailable.
-- No visual test unless requested.
+- Never compile or test this workspace on the user's laptop: it has 8 GB of RAM
+  and a local `cargo` run froze it. No `cargo build`, `cargo test`, `cargo check`
+  or `bun run dev` here. `cargo fmt` is fine.
+- Builds run on an x86_64 Docker host over ssh:
+  `WAKU_BUILD_HOST=<host> omarchy/build.sh` cross-compiles `waku` and
+  `waku-daemon` for aarch64 into `omarchy/out/` (a few minutes). The user keeps
+  a local wrapper with the host filled in; ask if you don't know it.
+- Checks run on the same host in a native x86_64 container (Rust 1.96+, Git
+  2.40+, so Debian trixie or newer, with the Linux packages from
+  `CONTRIBUTING.md`): `cargo fmt --check` for the crates listed there,
+  `cargo check`, `cargo test`. Run long jobs detached (`docker run -d`, log to a
+  file) so a dropped ssh session doesn't lose them.
+- Install with `omarchy/install.sh`; it swaps the binaries in
+  `~/.local/waku.app` and keeps the stock ones for `--restore`. The user's
+  running Waku keeps its old binaries until they restart it.
+- Never kill, quit or restart the user's Waku. It hosts their agent sessions,
+  possibly including yours. Tell them when a restart is needed.
+- Visual checks: run an isolated copy instead of touching the live app. Copy
+  `~/.local/waku.app` and the new binaries to a temp dir, use a temp `HOME` with
+  copies of `~/.waku/*.json`, `~/.local/share/Waku/app.db` (via
+  `sqlite3 .backup`, then set every session's status to `idle`) and the current
+  Omarchy theme, and launch it on a temporary headless Hyprland output
+  (`hyprctl output create headless <name>`, `hl.dsp.exec_cmd` with
+  `workspace = "<id> silent"`). Screenshot with `grim -o <name>`. Synthetic
+  clicks (`hl.dsp.cursor.move` + `hl.dsp.send_shortcut` with `mouse:272`) work
+  for buttons but not for links inside text; restore the cursor and focus
+  afterwards. Remove the output and temp dir when done. Put a stub `xdg-open`
+  first on the copy's `PATH` to check what would be opened without opening it.
+- If the harness can't exercise something, say so instead of claiming it works.
+
+## Upstream pull requests
+
+- Branch from `upstream/main`, cherry-pick or write only the fix, and run the
+  checks above against that branch, with an unchanged `upstream/main` run as the
+  baseline for failures the fix didn't cause.
+- egoist/waku's pull request template requires the description to be written
+  by the human, with AI use disclosed; PRs with LLM-written text are closed.
+  Push the branch to `origin` and give the user the facts (problem, cause,
+  numbers, checks run). Don't write or open the PR for them.
 
 ## Performance
 
@@ -88,17 +151,13 @@
   same restraint applies to both — no reference spelunking for localized
   fixes or changes the user has already specified.
 - Use the reference as behavioral and design evidence, not as an instruction to
-  reproduce web-specific interaction patterns or known bugs. Waku should keep
-  native macOS conventions.
+  reproduce web-specific interaction patterns or known bugs. In this fork, follow
+  Linux and Omarchy conventions; upstream targets macOS first.
 - Explicit user screenshots and feedback override a previous or merely
   "consistent" treatment.
-- GPUI's `overflow_hidden` clips descendants to a rectangle, not the parent's
-  rounded corners. Give child backgrounds, hover overlays, and images that
-  reach a rounded edge their own matching corner radii, accounting for the
-  parent's border inset. Parent rounding alone does not clip child paint.
 - For provider-native content such as citations, reasoning, and tool events,
   verify the real provider payload and preserve its ordering. Never expose
   private provider control markers in the transcript.
-- Validate visible changes in the freshly rebuilt, signed app managed by the
-  dev watcher against the exact provider interaction; a successful Rust build
-  alone is insufficient.
+- Validate visible changes in a freshly built isolated copy (see "Development
+  runtime") against the exact interaction; a successful Rust build alone is
+  insufficient.
