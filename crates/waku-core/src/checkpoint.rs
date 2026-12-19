@@ -244,7 +244,10 @@ fn prepare_turn_diff_base(
 }
 
 fn turn_start_metadata(cwd: &Path, start_ref: &str) -> anyhow::Result<TurnStartMetadata> {
-    let message = git_output(cwd, ["show", "-s", "--format=%B", start_ref])?;
+    // The snapshot has one parent per ref, hundreds in a busy repo. `git show`
+    // diffs a merge against every parent even with `-s`, which took minutes;
+    // `log --no-walk` only reads the message.
+    let message = git_output(cwd, ["log", "-1", "--no-walk", "--format=%B", start_ref])?;
     let encoded = message
         .lines()
         .find_map(|line| line.strip_prefix(TURN_START_METADATA_PREFIX))
