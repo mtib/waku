@@ -38,7 +38,7 @@ use super::highlight::{self, Lang, TokenClass};
 use super::mend::PENDING_LINK_URL;
 use super::parser::{Block, IncrementalParser, InlineRun, ListItem, TableAlign, TopBlock};
 use super::selection::{
-    RegisteredText, SelectionRegistry, SelectionState, TextKey, line_range, word_range,
+    Granularity, RegisteredText, SelectionRegistry, SelectionState, TextKey, line_range, word_range,
 };
 use super::veil::{RowVeil, apply_veil};
 use crate::theme::Theme;
@@ -1095,11 +1095,13 @@ pub fn install_selection_input(window: &mut Window, state: &TranscriptSelection)
                             entry.key.clone(),
                             entry.text.clone(),
                             word_range(&entry.text, offset),
+                            Granularity::Word,
                         ),
                         count if count >= 3 => selection.begin_with_span(
                             entry.key.clone(),
                             entry.text.clone(),
                             line_range(&entry.text, offset),
+                            Granularity::Line,
                         ),
                         _ => selection.begin(entry.key.clone(), offset),
                     }
@@ -1129,21 +1131,20 @@ pub fn install_selection_input(window: &mut Window, state: &TranscriptSelection)
             let registry = state.registry.borrow();
             let anchor = {
                 let selection = state.selection.borrow();
-                selection
-                    .anchor()
-                    .cloned()
-                    .and_then(|key| selection.drag_anchor(&key).map(|offset| (key, offset)))
-                    .and_then(|(key, offset)| registry.position(&key).map(|index| (index, offset)))
+                selection.anchor().and_then(|key| {
+                    let drag = selection.drag_anchor(key)?.clone();
+                    registry.position(key).map(|index| (index, drag))
+                })
             };
             // The anchor scrolling out of the frame keeps the existing spans
             // rather than collapsing the selection.
-            let Some((anchor_index, anchor_offset)) = anchor else {
+            let Some((anchor_index, drag)) = anchor else {
                 return;
             };
             let Some(head) = registry_point(&registry, event.position) else {
                 return;
             };
-            let spans = registry.resolve((anchor_index, anchor_offset), head);
+            let spans = registry.resolve_drag(anchor_index, &drag, head);
             drop(registry);
             if state.selection.borrow_mut().set_spans(spans) {
                 window.refresh();

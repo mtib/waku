@@ -50,13 +50,32 @@ pub struct Span {
     pub block_break: bool,
 }
 
+/// What a drag extends by: characters after a single click, whole words
+/// after a double click, whole lines after a triple click.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Granularity {
+    #[default]
+    Character,
+    Word,
+    Line,
+}
+
+/// Where a drag is anchored: the range the mouse-down selected (empty for a
+/// single click; the word or line for a double or triple click) and how the
+/// moving end snaps. Dragging never shrinks the selection below this range.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DragAnchor {
+    pub range: Range<usize>,
+    pub granularity: Granularity,
+}
+
 /// The selection state for one transcript.
 #[derive(Debug, Default)]
 pub struct Selection {
     /// Element that owns the drag: where the mouse went down.
     anchor: Option<TextKey>,
-    /// Byte offset of the anchor within its element.
-    anchor_offset: usize,
+    /// What the mouse-down selected within the anchor element.
+    drag: DragAnchor,
     dragging: bool,
     /// Resolved spans in document order. Empty until a drag moves.
     spans: Vec<Span>,
@@ -70,15 +89,28 @@ impl Selection {
     /// Begin a drag anchored at `offset` in `key`.
     pub fn begin(&mut self, key: TextKey, offset: usize) {
         self.anchor = Some(key);
-        self.anchor_offset = offset;
+        self.drag = DragAnchor {
+            range: offset..offset,
+            granularity: Granularity::Character,
+        };
         self.dragging = true;
         self.spans.clear();
     }
 
     /// Begin with an immediate span: double- or triple-click in one element.
-    pub fn begin_with_span(&mut self, key: TextKey, text: Rc<str>, range: Range<usize>) {
+    /// A following drag keeps the whole span and extends by `granularity`.
+    pub fn begin_with_span(
+        &mut self,
+        key: TextKey,
+        text: Rc<str>,
+        range: Range<usize>,
+        granularity: Granularity,
+    ) {
         self.anchor = Some(key.clone());
-        self.anchor_offset = range.start;
+        self.drag = DragAnchor {
+            range: range.clone(),
+            granularity,
+        };
         self.dragging = true;
         self.spans = vec![Span {
             key,
@@ -88,9 +120,9 @@ impl Selection {
         }];
     }
 
-    /// The live drag's anchor offset, if `key` owns the drag.
-    pub fn drag_anchor(&self, key: &TextKey) -> Option<usize> {
-        (self.dragging && self.anchor.as_ref() == Some(key)).then_some(self.anchor_offset)
+    /// The live drag's anchor, if `key` owns the drag.
+    pub fn drag_anchor(&self, key: &TextKey) -> Option<&DragAnchor> {
+        (self.dragging && self.anchor.as_ref() == Some(key)).then_some(&self.drag)
     }
 
     pub fn anchor(&self) -> Option<&TextKey> {
@@ -121,7 +153,7 @@ impl Selection {
 
     pub fn clear(&mut self) {
         self.anchor = None;
-        self.anchor_offset = 0;
+        self.drag = DragAnchor::default();
         self.dragging = false;
         self.spans.clear();
     }
@@ -240,6 +272,35 @@ impl<G> SelectionRegistry<G> {
             }
         }
         spans
+    }
+}
+
+impl<G> SelectionRegistry<G> {
+    /// Resolve a live drag from the anchor element at `anchor_index` to the
+    /// mouse at `head`. The anchor's whole range stays selected, and after a
+    /// double or triple click the moving end snaps outward to the word or
+    /// line under the mouse, in whichever direction the drag goes.
+    pub fn resolve_drag(
+        &self,
+        anchor_index: usize,
+        anchor: &DragAnchor,
+        head: (usize, usize),
+    ) -> Vec<Span> {
+        let snapped =
+            self.entries
+                .get(head.0)
+                .map_or(head.1..head.1, |entry| match anchor.granularity {
+                    Granularity::Character => head.1..head.1,
+                    Granularity::Word => word_range(&entry.text, head.1),
+                    Granularity::Line => line_range(&entry.text, head.1),
+                });
+        let anchor_start = (anchor_index, anchor.range.start);
+        let anchor_end = (anchor_index, anchor.range.end);
+        if head >= anchor_start {
+            self.resolve(anchor_start, anchor_end.max((head.0, snapped.end)))
+        } else {
+            self.resolve((head.0, snapped.start), anchor_end)
+        }
     }
 }
 
@@ -404,7 +465,13 @@ mod tests {
         let anchor = TextKey::new("r1", 0);
 
         selection.begin(anchor.clone(), 6);
-        assert_eq!(selection.drag_anchor(&anchor), Some(6));
+        assert_eq!(
+            selection.drag_anchor(&anchor),
+            Some(&DragAnchor {
+                range: 6..6,
+                granularity: Granularity::Character
+            })
+        );
         assert_eq!(selection.drag_anchor(&TextKey::new("r1", 1)), None);
 
         let spans = registry.resolve((0, 6), (1, 6));
@@ -458,9 +525,71 @@ mod tests {
         let mut selection = Selection::default();
         let key = TextKey::new("r1", 0);
         let text: Rc<str> = Rc::from("hello world");
-        selection.begin_with_span(key.clone(), text.clone(), 6..11);
+        selection.begin_with_span(key.clone(), text.clone(), 6..11, Granularity::Word);
         assert_eq!(selection.wash_range(&key), Some(6..11));
         assert_eq!(selection.end_drag(&key).as_deref(), Some("world"));
+    }
+
+    #[test]
+    fn dragging_after_a_double_click_keeps_the_word_and_extends_by_words() {
+        let registry = registry(&[
+            ("r1", "let foo_bar = compute(value);"),
+            ("r1", "return foo_bar + other;"),
+        ]);
+        // Double click on "compute" (14..21).
+        let anchor = DragAnchor {
+            range: 14..21,
+            granularity: Granularity::Word,
+        };
+        let text_of = |spans: Vec<Span>| selected(&registry, &spans).join("|");
+
+        // Inside the word itself: still the whole word.
+        assert_eq!(
+            text_of(registry.resolve_drag(0, &anchor, (0, 16))),
+            "compute"
+        );
+        // Rightward, ending mid-word: the whole word under the mouse joins.
+        assert_eq!(
+            text_of(registry.resolve_drag(0, &anchor, (0, 24))),
+            "compute(value"
+        );
+        // Leftward: the double-clicked word stays selected.
+        assert_eq!(
+            text_of(registry.resolve_drag(0, &anchor, (0, 6))),
+            "foo_bar = compute"
+        );
+        // Across elements, both ways.
+        assert_eq!(
+            text_of(registry.resolve_drag(0, &anchor, (1, 9))),
+            "compute(value);|return foo_bar"
+        );
+
+        // A single-click drag is unchanged: character precise from the click.
+        let click = DragAnchor {
+            range: 16..16,
+            granularity: Granularity::Character,
+        };
+        assert_eq!(
+            text_of(registry.resolve_drag(0, &click, (0, 6))),
+            "o_bar = co"
+        );
+        assert_eq!(
+            text_of(registry.resolve_drag(0, &click, (0, 24))),
+            "mpute(va"
+        );
+    }
+
+    #[test]
+    fn dragging_after_a_triple_click_extends_by_lines() {
+        let registry = registry(&[("r1", "one\ntwo\nthree")]);
+        let anchor = DragAnchor {
+            range: 4..7,
+            granularity: Granularity::Line,
+        };
+        let spans = registry.resolve_drag(0, &anchor, (0, 9));
+        assert_eq!(selected(&registry, &spans), vec!["two\nthree"]);
+        let spans = registry.resolve_drag(0, &anchor, (0, 1));
+        assert_eq!(selected(&registry, &spans), vec!["one\ntwo"]);
     }
 
     #[test]

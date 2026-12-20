@@ -27,6 +27,9 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
   you started (`orbit fe: …`, `orbit be: …`), 10 seconds after the first prompt or when the first turn ends, whichever is first.
   Long sessions are renamed from their recent messages after 4 more turns and 15 minutes. Provider titles no
   longer replace a generated one; a rename of your own always wins. Needs Claude Code installed.
+- **Word and line drags:** dragging after a double click in a reply or code block keeps the whole double-clicked word
+  and extends by whole words, in either direction; after a triple click it extends by lines (upstream anchors the drag
+  at the word's start and loses the word when you drag left).
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 
 ## Build and install
