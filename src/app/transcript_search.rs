@@ -311,6 +311,7 @@ impl Waku {
             return;
         };
 
+        self.expand_message_hiding_search_match(&target, cx);
         if self.transcript_search_match_bounds(&target).is_some() {
             self.reveal_transcript_search_geometry(target, 1, window, cx);
             return;
@@ -322,6 +323,41 @@ impl Waku {
         cx.on_next_frame(window, move |this, window, cx| {
             this.reveal_transcript_search_geometry(target, 0, window, cx)
         });
+    }
+
+    /// Search covers whole messages, so a result can sit past the preview a
+    /// very long one is cut to. Open that message before revealing it.
+    fn expand_message_hiding_search_match(
+        &mut self,
+        target: &TranscriptSearchTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(search) = self.transcript_search.as_ref() else {
+            return;
+        };
+        let Some(found) = search.matches.get(target.current) else {
+            return;
+        };
+        let Some(message) = self
+            .selected_session()
+            .and_then(|session| session.messages.get(found.message_index))
+            .filter(|message| message.id == target.message_id)
+        else {
+            return;
+        };
+        let Some(end) = self.message_preview_end(message) else {
+            return;
+        };
+        let regex = literal_find_regex(search.query.read(cx).content());
+        let (shown, _) = md::render::markdown_search_matches(
+            &message.visible_content()[..end],
+            &regex,
+            MAX_TRANSCRIPT_SEARCH_MATCHES,
+        );
+        if !shown.contains(&found.text) {
+            self.expanded_messages.insert(target.message_id);
+            self.remeasure_transcript_rows(target.row_index..target.row_index + 1);
+        }
     }
 
     fn transcript_search_match_bounds(

@@ -352,6 +352,13 @@ pub(super) fn render_message_footer(
 pub(super) struct MessageRender<'a> {
     pub(super) theme: &'a Theme,
     pub(super) message: &'a Message,
+    /// The part of the message on screen: all of it, or a preview when it is
+    /// very long. Copy actions always use the whole message.
+    pub(super) shown_content: &'a str,
+    /// Present while `shown_content` is only a preview.
+    pub(super) show_more: Option<AnyElement>,
+    /// The user opened this long message, so its bubble grows to full height.
+    pub(super) expanded: bool,
     pub(super) assistant_footer_copy_content: Option<SharedString>,
     pub(super) assistant_footer_time: Option<u64>,
     pub(super) copied: bool,
@@ -548,6 +555,9 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
     let MessageRender {
         theme,
         message,
+        shown_content,
+        show_more,
+        expanded,
         assistant_footer_copy_content,
         assistant_footer_time,
         copied,
@@ -687,14 +697,16 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                 );
             } else {
                 if !content.trim().is_empty() {
-                    let body = render_markdown_message_body(&content, markdown, theme, ctx);
+                    let body = render_markdown_message_body(shown_content, markdown, theme, ctx);
                     column = column.child(
                         div()
                             .id(SharedString::from(format!(
                                 "user-message-bubble-{message_id}"
                             )))
                             .max_w(px(540.0))
-                            .max_h(px(USER_MESSAGE_MAX_HEIGHT))
+                            .when(!expanded, |bubble| {
+                                bubble.max_h(px(USER_MESSAGE_MAX_HEIGHT))
+                            })
                             .min_w_0()
                             .relative()
                             .overflow_hidden()
@@ -710,7 +722,9 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                                 div()
                                     .min_w_0()
                                     .relative()
-                                    .max_h(px(USER_MESSAGE_VIEWPORT_MAX_HEIGHT))
+                                    .when(!expanded, |body| {
+                                        body.max_h(px(USER_MESSAGE_VIEWPORT_MAX_HEIGHT))
+                                    })
                                     .overflow_hidden()
                                     .child(
                                         div()
@@ -718,7 +732,9 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                                                 "user-message-scroll-{message_id}"
                                             )))
                                             .min_w_0()
-                                            .max_h(px(USER_MESSAGE_VIEWPORT_MAX_HEIGHT))
+                                            .when(!expanded, |body| {
+                                                body.max_h(px(USER_MESSAGE_VIEWPORT_MAX_HEIGHT))
+                                            })
                                             .when_some(user_message_viewport, |body, viewport| {
                                                 let wheel_scroll = viewport.scroll_handle.clone();
                                                 body.overflow_y_scroll()
@@ -805,6 +821,7 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                                     )
                             }),
                     );
+                    column = column.children(show_more);
                 }
                 column = column.child(render_message_footer(
                     theme,
@@ -824,7 +841,7 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
         }
         MessageRole::Assistant => {
             let group_name = SharedString::from(format!("assistant-message-{message_id}"));
-            let body = render_markdown_message_body(&content, markdown, theme, ctx);
+            let body = render_markdown_message_body(shown_content, markdown, theme, ctx);
             let mut column = div()
                 .w_full()
                 .min_w_0()
@@ -833,7 +850,8 @@ pub(super) fn render_message(params: MessageRender, cx: &mut App) -> AnyElement 
                 .py(px(4.0))
                 .gap(px(3.0))
                 .group(group_name.clone())
-                .child(body);
+                .child(body)
+                .children(show_more.map(|button| div().flex().child(button)));
             // Turn-backed responses render one footer after every ordered row
             // in the turn. Only legacy/unkeyed assistant messages retain an
             // inline footer because they have no turn boundary to target.

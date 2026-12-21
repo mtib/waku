@@ -1325,6 +1325,8 @@ pub struct Waku {
     /// Per-response file cards the user expanded beyond their three-file
     /// preview. Runtime-only, like the other transcript disclosures.
     expanded_changed_files: HashSet<Uuid>,
+    /// Very long messages the user opened past their preview. Runtime-only.
+    expanded_messages: HashSet<Uuid>,
     /// Stable focus identities for controls inside virtualized transcript and
     /// diff rows. Recreating a handle on every row build would drop keyboard
     /// focus whenever GPUI re-renders the list.
@@ -1633,6 +1635,7 @@ mod drafts;
 mod file_search;
 mod goal_dialog;
 mod image_preview;
+mod message_preview;
 mod project_picker;
 mod render;
 mod right_panel;
@@ -2900,6 +2903,7 @@ impl Waku {
                 expanded_activity_items: HashMap::new(),
                 expanded_turns: HashSet::new(),
                 expanded_changed_files: HashSet::new(),
+                expanded_messages: HashSet::new(),
                 transcript_control_focuses: RefCell::new(HashMap::new()),
                 session_navigation,
                 session_rename: None,

@@ -1,5 +1,6 @@
 use super::right_panel::{DiffRowStyle, render_diff_code_row};
 use super::*;
+use crate::ui::ActivationExt as _;
 use base64::Engine as _;
 
 const CHANGED_FILES_PREVIEW_LIMIT: usize = 3;
@@ -1318,6 +1319,13 @@ impl Waku {
                     if let Some(highlights) = self.transcript_search_highlights(message_index) {
                         ctx = ctx.with_search_highlights(highlights);
                     }
+                    let expanded = self.expanded_messages.contains(&message.id);
+                    let preview_end = self.message_preview_end(&message);
+                    let shown_content = &message.visible_content()
+                        [..preview_end.unwrap_or(message.visible_content().len())];
+                    let show_more = preview_end.map(|_| {
+                        self.render_message_show_more(message.id, message_index, &theme, cx)
+                    });
                     // Human and assistant messages share the Markdown path.
                     // Parse only visible rows rather than doing work for every
                     // driver delta or every off-screen prompt.
@@ -1325,13 +1333,21 @@ impl Waku {
                     let view = matches!(message.role, MessageRole::User | MessageRole::Assistant)
                         .then(|| {
                             let view = markdown.entry(message.id).or_default();
-                            view.set_text(message.visible_content(), message.streaming);
+                            // A preview can end inside a paragraph, so its
+                            // hanging inline markers need closing too.
+                            view.set_text(
+                                shown_content,
+                                message.streaming || preview_end.is_some(),
+                            );
                             &*view
                         });
                     let rendered = render_message(
                         MessageRender {
                             theme: &theme,
                             message: &message,
+                            shown_content,
+                            show_more,
+                            expanded,
                             assistant_footer_copy_content,
                             assistant_footer_time,
                             copied,
@@ -1421,6 +1437,53 @@ impl Waku {
             }));
         }
         row.into_any_element()
+    }
+
+    /// Byte length of the preview this message is currently cut to, if any.
+    pub(super) fn message_preview_end(&self, message: &Message) -> Option<usize> {
+        (matches!(message.role, MessageRole::User | MessageRole::Assistant)
+            && !self.expanded_messages.contains(&message.id))
+        .then(|| message_preview::preview_end(message.visible_content()))
+        .flatten()
+    }
+
+    fn render_message_show_more(
+        &self,
+        message_id: Uuid,
+        message_index: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = format!("message-show-more-{message_id}");
+        let focus = self.transcript_control_focus(key.clone(), cx);
+        div()
+            .id(SharedString::from(key))
+            .track_focus(&focus)
+            .tab_index(0)
+            .flex_none()
+            .mt(px(5.0))
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(theme.border_strong)
+            .flex()
+            .items_center()
+            .cursor_default()
+            .text_size(sp(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_secondary)
+            .focus_visible(|style| style.border_color(theme.accent))
+            .hover(|style| style.bg(theme.overlay_strong).text_color(theme.text))
+            .active(|style| style.bg(theme.overlay))
+            .child(tr_cow!("transcript.show_more"))
+            .on_activation(cx, move |this, _, cx| {
+                this.pin_transcript_for_disclosure();
+                this.expanded_messages.insert(message_id);
+                this.remeasure_transcript_message(message_index);
+                cx.notify();
+            })
+            .into_any_element()
     }
 
     fn render_response_footer_row(

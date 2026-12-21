@@ -1899,6 +1899,8 @@ transcript.changed_files:
   en: Changed %{count} files
 transcript.review_changes:
   en: Review
+transcript.show_more:
+  en: Show more
 transcript.show_more_files:
   en: Show %{count} more files
 transcript.show_fewer_files:

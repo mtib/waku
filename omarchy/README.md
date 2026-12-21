@@ -30,6 +30,9 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **Word and line drags:** dragging after a double click in a reply or code block keeps the whole double-clicked word
   and extends by whole words, in either direction; after a triple click it extends by lines (upstream anchors the drag
   at the word's start and loses the word when you drag left).
+- **Long messages:** a prompt or reply of more than 2,000 characters shows its first part, cut between paragraphs where
+  possible, with a "Show more" button for the rest, also while the reply is still arriving. Copying takes the whole
+  message, and find opens a message when the match is in its hidden part. Switching session closes them again.
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 
 ## Build and install
