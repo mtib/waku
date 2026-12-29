@@ -6,7 +6,7 @@
 //! titles included. It never changes which session the main window shows
 //! unless asked to open one. See `src/console.rs` for how it is summoned.
 
-use gpui::{KeyBinding, actions};
+use gpui::{KeyBinding, Task, actions};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
 
@@ -23,6 +23,7 @@ const MAX_ROWS: usize = 50;
 const MAX_PROJECT_ROWS: usize = 3;
 const MESSAGE_SEARCH_LIMIT: usize = 50;
 const MESSAGE_SEARCH_DEBOUNCE: Duration = Duration::from_millis(90);
+const SENT_NOTICE_DURATION: Duration = Duration::from_secs(2);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -356,6 +357,9 @@ struct Notice {
     /// The field as the console left it. Clearing or refilling it reports an
     /// edit like typing does; only a different text means the user moved on.
     prompt: String,
+    /// Takes the notice down again. Dropped, and so cancelled, with it.
+    /// Failures have none: they stay until the user moves on.
+    _expiry: Option<Task<()>>,
 }
 
 pub struct Console {
@@ -466,6 +470,7 @@ impl Console {
                 text: tr!("console.not_sent", error = error),
                 failed: true,
                 prompt: restored.clone(),
+                _expiry: None,
             });
             self.prompt
                 .update(cx, |input, cx| input.set_content(restored, cx));
@@ -571,10 +576,18 @@ impl Console {
             return;
         }
         let target = self.target;
+        let expiry = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SENT_NOTICE_DURATION).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            });
+        });
         self.notice = Some(Notice {
             text: tr!("console.sent", target = self.target_title(cx)),
             failed: false,
             prompt: String::new(),
+            _expiry: Some(expiry),
         });
         self.prompt.update(cx, |input, cx| input.clear(cx));
         self.search.update(cx, |input, cx| input.clear(cx));
