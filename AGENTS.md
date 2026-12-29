@@ -28,6 +28,10 @@ the upstream guidance further down still applies unless it is overridden here.
   - Rich links and images: `transcript_link_route` in `src/app/right_panel.rs`,
     `render_image` in `src/md/render.rs`, `open_page_or_file` in
     `src/platform.rs`.
+  - Drop-down console (`waku console`): socket, window and Hyprland calls in
+    `src/console.rs`, view and prompt dispatch in `src/app/console.rs`. The
+    compositor side is the user's `~/.config/hypr/console.lua`. A test copy needs
+    its own `WAKU_CONSOLE_SOCKET`; real focus needs a nested Hyprland.
 - Look: monospace everywhere, square corners, no shadows, one accent. Corners
   and shadows are removed at build time by `omarchy/square.pl`, so leave
   upstream's `.rounded(...)`/`.shadow(...)` calls alone (rebases stay clean) and

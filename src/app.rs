@@ -1071,6 +1071,8 @@ pub struct Waku {
     composer_draft_store: ComposerDraftStore,
     composer_draft_save_generation: u64,
     command_palette: command_palette::CommandPaletteUi,
+    /// Prompts on their way from the drop-down console into a session.
+    console: console::ConsoleDispatches,
     task_switcher: task_switcher::TaskSwitcherUi,
     model_search: Entity<TextInput>,
     settings_search: Entity<TextInput>,
@@ -1631,6 +1633,7 @@ mod command_palette;
 mod commit_dialog;
 mod components;
 mod composer;
+mod console;
 mod drafts;
 mod file_search;
 mod goal_dialog;
@@ -1661,6 +1664,7 @@ use background_work::{
 pub use command_palette::init as init_command_palette;
 pub use commit_dialog::init as init_commit_dialog_keys;
 use components::*;
+pub use console::{Console, init as init_console};
 pub use goal_dialog::init as init_goal_dialog_keys;
 pub use image_preview::init as init_image_preview_keys;
 use project_picker::ProjectPickerSite;
@@ -2770,6 +2774,7 @@ impl Waku {
                 composer_draft_store,
                 composer_draft_save_generation: 0,
                 command_palette: command_palette::CommandPaletteUi::new(command_palette_search),
+                console: Default::default(),
                 task_switcher,
                 model_search,
                 branch_search,

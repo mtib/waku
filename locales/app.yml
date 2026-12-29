@@ -2197,3 +2197,29 @@ usage_error.unknown_error:
   en: unknown error
 usage_error.curl_no_status:
   en: curl returned no HTTP status line
+console.new:
+  en: New session
+console.new_in:
+  en: "New session in %{project}"
+console.send_to:
+  en: Send to
+console.prompt_placeholder:
+  en: What should the agent do?
+console.search_placeholder:
+  en: Search sessions and transcripts
+console.hint:
+  en: "Enter sends, Shift+Enter adds a line. Ctrl+Up and Ctrl+Down pick a session, Tab searches, Ctrl+O opens it in Waku."
+console.sent:
+  en: "Sent to %{target}"
+console.not_sent:
+  en: "Not sent: %{error}"
+console.session_gone:
+  en: This session no longer exists
+console.working:
+  en: Working
+console.waiting:
+  en: Needs you
+console.background:
+  en: Background work
+console.failed:
+  en: Failed

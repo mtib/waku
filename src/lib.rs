@@ -33,6 +33,7 @@ mod app;
 mod assets;
 mod browser;
 mod computer_use;
+mod console;
 pub mod daemon;
 mod driver;
 mod input;
@@ -194,6 +195,17 @@ impl WakuApplicationExt for Application {
 }
 
 pub fn run() {
+    let (listener, open_console) = match crate::console::launch(std::env::args().skip(1)) {
+        crate::console::Launch::Delivered => return,
+        crate::console::Launch::Unreachable => {
+            crate::console::report_unreachable();
+            std::process::exit(1);
+        }
+        crate::console::Launch::Start {
+            listener,
+            open_console,
+        } => (listener, open_console),
+    };
     let daemon = crate::daemon::start_process()
         .unwrap_or_else(|error| panic!("failed to start Waku daemon: {error:#}"));
     gpui_platform::application()
@@ -210,6 +222,7 @@ pub fn run() {
             crate::app::init_composer_autocomplete(cx);
             crate::app::init_settings_keys(cx);
             crate::app::init_command_palette(cx);
+            crate::app::init_console(cx);
             crate::app::init_commit_dialog_keys(cx);
             crate::app::init_goal_dialog_keys(cx);
             crate::app::init_image_preview_keys(cx);
@@ -324,7 +337,7 @@ pub fn run() {
             // terminate when the final window closes.
             #[cfg(not(target_os = "macos"))]
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+                if crate::console::only_consoles_left(cx) {
                     cx.quit();
                 }
             })
@@ -407,6 +420,7 @@ pub fn run() {
                 })
                 .ok();
 
+            crate::console::serve(listener, open_console, window, cx);
             set_app_menus(cx, updater_available);
             // A Linux handoff retains the previous prefix until this freshly
             // relaunched build has successfully opened its main window.

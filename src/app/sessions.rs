@@ -136,6 +136,11 @@ impl Waku {
                         } else {
                             false
                         };
+                        waku.settle_console_loading(
+                            session_id,
+                            (!replaced).then(|| tr!("console.session_gone")),
+                            cx,
+                        );
                         let pending = waku
                             .pending_session_activation
                             .filter(|pending| pending.session_id == session_id);
@@ -157,6 +162,7 @@ impl Waku {
                         {
                             waku.pending_session_activation = None;
                         }
+                        waku.settle_console_loading(session_id, Some(error.to_string()), cx);
                         waku.show_toast(tr!("errors.open_session", error = error));
                     }
                 }

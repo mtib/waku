@@ -2957,7 +2957,24 @@ impl Waku {
         submission: ComposerSubmission,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.selected_session() else {
+        if let Some(session_id) = self.selected_session().map(|session| session.id) {
+            self.submit_submission_to(session_id, submission, cx);
+        }
+    }
+
+    /// Submit to any loaded session, selected or not.
+    pub(super) fn submit_submission_to(
+        &mut self,
+        session_id: Uuid,
+        submission: ComposerSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self
+            .state
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+        else {
             return;
         };
         if self.response_fork_preparations.contains_key(&session.id) {
@@ -2967,7 +2984,7 @@ impl Waku {
             // The turn is parked on detached work and the provider is idle,
             // so the message goes straight in as a steer: queued, it would
             // wait for a settle that only the message itself could hasten.
-            self.steer_composer_submission(submission, cx);
+            self.steer_submission_to(session_id, submission, cx);
             return;
         }
         if session.is_busy() {
@@ -2987,11 +3004,28 @@ impl Waku {
         submission: ComposerSubmission,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.selected_session().cloned() else {
+        if let Some(session_id) = self.selected_session().map(|session| session.id) {
+            self.steer_submission_to(session_id, submission, cx);
+        }
+    }
+
+    fn steer_submission_to(
+        &mut self,
+        session_id: Uuid,
+        submission: ComposerSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self
+            .state
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .cloned()
+        else {
             return;
         };
         if !session.is_busy() {
-            self.submit_composer_submission(submission, cx);
+            self.submit_submission_to(session_id, submission, cx);
             return;
         }
         // A turn that has not reached the provider yet cannot be steered; the
@@ -3356,6 +3390,7 @@ impl Waku {
             return;
         }
         let selected = self.state.selected_session == Some(session_id);
+        let from_console = self.finish_console_preparation(session_id);
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -3395,6 +3430,8 @@ impl Waku {
                     self.splice_transcript_rows_after_visibility_change(&previous_kinds);
                     self.restore_composer_submission(submission, cx);
                     self.show_toast(tr!("errors.create_worktree", error = error));
+                } else if from_console {
+                    self.fail_console_prompt(submission.prompt, error.to_string(), cx);
                 }
                 cx.notify();
                 return;

@@ -33,6 +33,12 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **Long messages:** a prompt or reply of more than 2,000 characters shows its first part, cut between paragraphs where
   possible, with a "Show more" button for the rest, also while the reply is still arriving. Copying takes the whole
   message, and find opens a message when the match is in its hidden part. Switching session closes them again.
+- **Drop-down console:** `waku console` opens a small second window of the running Waku, meant for a scratchpad. Type a
+  prompt and Enter sends it to a new session, or to a recent one picked with Ctrl+Up and Ctrl+Down. Tab searches titles and
+  transcripts; Enter there, or Ctrl+O, opens the session in the main window. Prompts go the same way as the composer's, so
+  a busy session queues them, but slash commands Waku handles itself (`/goal`, `/resume`, `/fast`) and attachments only
+  work in the main window. Escape, Ctrl+W and Ctrl+Q only hide it. Without a running Waku the command starts it. Needs
+  Hyprland to hide itself and to focus the main window (`src/console.rs`, `src/app/console.rs`).
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 
 ## Build and install
