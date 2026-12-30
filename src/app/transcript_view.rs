@@ -2974,7 +2974,7 @@ fn render_activity_image(
     .into_any_element()
 }
 
-fn decode_activity_image(image_url: &str) -> Option<std::sync::Arc<gpui::Image>> {
+pub(super) fn decode_activity_image(image_url: &str) -> Option<std::sync::Arc<gpui::Image>> {
     let (header, encoded) = image_url.split_once(",")?;
     let mime_type = header.strip_prefix("data:")?.split(';').next()?;
     let format = gpui::ImageFormat::from_mime_type(mime_type)?;

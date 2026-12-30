@@ -538,6 +538,8 @@ enum RightPanelSurface {
     },
     Files,
     Diff,
+    /// Pictures and documents the agent read in this session.
+    Artifacts,
     File(String),
 }
 
@@ -1409,6 +1411,7 @@ pub struct Waku {
     right_panel_expanded_paths: HashSet<PathBuf>,
     right_panel_files_selected_path: Option<String>,
     right_panel_file_tree_width: f32,
+    artifacts: artifacts::ArtifactsState,
     right_panel_file_editors: HashMap<String, RightPanelFileEditor>,
     /// Find-and-replace over the visible file editor. Created on first use of
     /// the primary find shortcut and kept for the window's lifetime so the
@@ -1636,10 +1639,12 @@ pub struct Waku {
 }
 
 mod activity_diff;
+mod artifacts;
 mod autocomplete;
 mod background_work;
 mod branches;
 mod command_palette;
+mod command_reads;
 mod commit_dialog;
 mod components;
 mod composer;
@@ -2968,6 +2973,7 @@ impl Waku {
                 right_panel_expanded_paths: HashSet::new(),
                 right_panel_files_selected_path: None,
                 right_panel_file_tree_width: DEFAULT_FILE_TREE_WIDTH,
+                artifacts: artifacts::ArtifactsState::default(),
                 right_panel_file_editors: HashMap::new(),
                 file_search: None,
                 right_panel_diff_source: ReviewDiffSource::default(),

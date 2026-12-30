@@ -1481,6 +1481,8 @@ right_panel.files:
   en: Files
 right_panel.diff:
   en: Review
+right_panel.artifacts:
+  en: Artifacts
 right_panel.toggle:
   en: Toggle right panel
 right_panel.open_surface:
@@ -1495,6 +1497,8 @@ right_panel.files_description:
   en: Browse and read workspace files
 right_panel.diff_description:
   en: Review file changes
+right_panel.artifacts_description:
+  en: See what the agent read
 right_panel.terminal_unavailable:
   en: Terminal unavailable
 right_panel.terminal_unavailable_description:
@@ -1509,6 +1513,35 @@ right_panel.hide:
   en: Hide right panel
 right_panel.close_tab:
   en: Close %{title}
+
+artifacts.all:
+  en: All
+artifacts.images:
+  en: Pictures
+artifacts.logs:
+  en: Logs
+artifacts.documents:
+  en: Documents
+artifacts.data:
+  en: Data
+artifacts.code:
+  en: Code
+artifacts.other:
+  en: Other
+artifacts.empty:
+  en: Nothing read yet
+artifacts.empty_description:
+  en: Pictures, logs and other files the agent reads in this session show up here.
+artifacts.scanning:
+  en: Looking through the session
+artifacts.from_tool:
+  en: Picture returned by a tool
+artifacts.missing:
+  en: "%{name} no longer exists"
+artifacts.image_unavailable:
+  en: "%{name} can no longer be shown"
+artifacts.remote:
+  en: "%{name} is on the daemon's machine, outside this workspace"
 
 open_in.open:
   en: Open project in %{app}

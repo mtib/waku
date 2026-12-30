@@ -110,7 +110,7 @@ fn markdown_file_link_path(target: &str) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
-fn normalized_path(path: &Path) -> PathBuf {
+pub(super) fn normalized_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
@@ -124,7 +124,7 @@ fn normalized_path(path: &Path) -> PathBuf {
     normalized
 }
 
-fn workspace_relative_file_path(workspace: &Path, target: &Path) -> Option<String> {
+pub(super) fn workspace_relative_file_path(workspace: &Path, target: &Path) -> Option<String> {
     fn relative(workspace: &Path, target: &Path) -> Option<String> {
         let relative = target.strip_prefix(workspace).ok()?;
         if relative.as_os_str().is_empty() {
@@ -929,6 +929,7 @@ impl RightPanelSurface {
             }
             Self::Files => tr!("right_panel.files"),
             Self::Diff => tr!("right_panel.diff"),
+            Self::Artifacts => tr!("right_panel.artifacts"),
             Self::File(path) => path.rsplit('/').next().unwrap_or(path).to_owned(),
         }
     }
@@ -940,6 +941,7 @@ impl RightPanelSurface {
             Self::BackgroundWork { key, .. } => work_kind_icon(key.kind),
             Self::Files => "icons/folder.svg",
             Self::Diff => "icons/file-diff.svg",
+            Self::Artifacts => "icons/eye.svg",
             Self::File(path) => file_icon_for_path(path),
         }
     }
@@ -979,9 +981,10 @@ fn reusable_surface_index(
         RightPanelSurface::BackgroundWork { key, .. } => surfaces.iter().position(|surface| {
             matches!(surface, RightPanelSurface::BackgroundWork { key: candidate, .. } if candidate == key)
         }),
-        RightPanelSurface::Files | RightPanelSurface::Diff | RightPanelSurface::File(_) => {
-            surfaces.iter().position(|surface| surface == requested)
-        }
+        RightPanelSurface::Files
+        | RightPanelSurface::Diff
+        | RightPanelSurface::Artifacts
+        | RightPanelSurface::File(_) => surfaces.iter().position(|surface| surface == requested),
     }
 }
 
@@ -1374,7 +1377,7 @@ mod tests {
             .expect("review render fn");
         let body = &source[start + 1..];
         let end = body
-            .find("\n    fn render_right_panel_empty_message(")
+            .find("\n    pub(super) fn render_right_panel_empty_message(")
             .expect("review render end");
         let body = &body[..end];
 
@@ -1678,8 +1681,13 @@ mod tests {
             background,
             RightPanelSurface::Files,
             RightPanelSurface::Diff,
+            RightPanelSurface::Artifacts,
         ];
 
+        assert_eq!(
+            reusable_surface_index(&surfaces, &RightPanelSurface::Artifacts),
+            Some(5)
+        );
         assert_eq!(
             reusable_surface_index(&surfaces, &RightPanelSurface::new_browser()),
             None
@@ -2066,7 +2074,7 @@ impl Waku {
         self.open_right_panel_surface(RightPanelSurface::Diff, cx);
     }
 
-    fn open_right_panel_file(&mut self, relative_path: String, cx: &mut Context<Self>) {
+    pub(super) fn open_right_panel_file(&mut self, relative_path: String, cx: &mut Context<Self>) {
         self.ensure_initial_right_panel_file_editor_width();
         let Some(active) = self.right_panel_active_surface else {
             self.open_right_panel_surface(RightPanelSurface::File(relative_path), cx);
@@ -2227,6 +2235,9 @@ impl Waku {
             Some(RightPanelSurface::Diff) => self
                 .render_right_panel_diff(width, window, cx)
                 .into_any_element(),
+            Some(RightPanelSurface::Artifacts) => {
+                self.render_artifacts(window, cx).into_any_element()
+            }
             Some(RightPanelSurface::Terminal(terminal_id)) => self
                 .right_panel_terminals
                 .get(&terminal_id)
@@ -2585,6 +2596,7 @@ impl Waku {
                 RightPanelSurface::new_terminal(),
                 RightPanelSurface::Files,
                 RightPanelSurface::Diff,
+                RightPanelSurface::Artifacts,
             ];
             let handle = self.menu_handle("add-right-panel-surface", cx);
             header = header.child(
@@ -2681,10 +2693,22 @@ impl Waku {
                                 RightPanelSurface::Files,
                                 tr!("right_panel.files_description"),
                                 cx,
-                            ))
+                            )),
+                    )
+                    .child(
+                        div()
+                            .mt(px(8.0))
+                            .w_full()
+                            .flex()
+                            .gap(px(8.0))
                             .child(self.render_right_panel_card(
                                 RightPanelSurface::Diff,
                                 tr!("right_panel.diff_description"),
+                                cx,
+                            ))
+                            .child(self.render_right_panel_card(
+                                RightPanelSurface::Artifacts,
+                                tr!("right_panel.artifacts_description"),
                                 cx,
                             )),
                     ),
@@ -4460,7 +4484,7 @@ impl Waku {
         }
     }
 
-    fn render_right_panel_empty_message(
+    pub(super) fn render_right_panel_empty_message(
         &self,
         title: String,
         description: String,

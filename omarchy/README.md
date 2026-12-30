@@ -45,6 +45,12 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **Queued messages carry their time:** the agent gets a short note with a message that waited in the queue: when it was
   queued, when it arrived, and how the agent's latest message at that moment began, so it can tell whether later work
   already settled it. The transcript shows only what you wrote. Slash commands go without a note.
+- **Artifacts:** a right-panel surface with the pictures, logs and other files the agent read in the session, newest
+  first, with a filter per type. Pictures (including screenshots a tool returned) open as the agent saw them, even if the
+  file changed since. Agents read most text through the shell, so those files are worked out from the commands (`cat`,
+  `tail`, `sed -n`, `grep`, `jq` and the like) and listed while they exist; files read over ssh, through globs or inside
+  scripts are missed. Times are those of the message before the read (`src/app/artifacts.rs`,
+  `src/app/command_reads.rs`).
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 
 ## Build and install
