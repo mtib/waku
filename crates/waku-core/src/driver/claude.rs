@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::activity;
-use super::queue_notice::QueueNotice;
+use super::message_queue::{self, MessageQueue, QueueAnswer};
 use crate::driver::{
     DriverControl, DriverEventSender, DriverEventSink, DriverStartOptions, SessionOptions,
 };
@@ -48,11 +48,10 @@ enum CommandMessage {
     Prompt(String),
     Steer(String),
     Cancel,
-    /// Answers a tool-result hook, with text to add to the result if any.
-    AnswerHook {
+    /// Answers a hook or a call to one of Waku's own tools.
+    ControlResponse {
         request_id: String,
-        event: String,
-        context: Option<String>,
+        response: Value,
     },
     Respond {
         request_id: String,
@@ -83,31 +82,27 @@ fn user_message_payload(text: &str) -> Value {
     })
 }
 
-/// Registers a hook the CLI calls over this same transport after every tool,
-/// which is the one point where text can reach a working agent without being a
-/// message from the user. Verified against the real CLI (2.1.354).
+fn queue_server_config() -> String {
+    json!({"mcpServers": {
+        message_queue::SERVER_NAME: {"type": "sdk", "name": message_queue::SERVER_NAME}
+    }})
+    .to_string()
+}
+
+/// Registers what Waku answers over this same transport: the message queue's
+/// MCP tools, and a hook the CLI calls after every tool, which is the one point
+/// where text can reach a working agent without being a message from the user.
+/// Verified against the real CLI (2.1.354).
 fn initialize_request() -> Value {
-    let hook = json!([{"hookCallbackIds": ["waku-queue"], "timeout": 10}]);
+    let hook = json!([{"hookCallbackIds": [message_queue::HOOK_ID], "timeout": 10}]);
     json!({
         "type": "control_request",
         "request_id": "waku-initialize",
         "request": {
             "subtype": "initialize",
+            "sdkMcpServers": [message_queue::SERVER_NAME],
             "hooks": {"PostToolUse": hook, "PostToolUseFailure": hook}
         }
-    })
-}
-
-fn hook_response(request_id: &str, event: &str, context: Option<&str>) -> Value {
-    let response = match context {
-        Some(context) => json!({
-            "hookSpecificOutput": {"hookEventName": event, "additionalContext": context}
-        }),
-        None => json!({}),
-    };
-    json!({
-        "type": "control_response",
-        "response": {"subtype": "success", "request_id": request_id, "response": response}
     })
 }
 
@@ -123,7 +118,7 @@ pub struct ClaudeDriver {
     commands: Sender<CommandMessage>,
     pending_user_inputs: Arc<Mutex<HashMap<String, Value>>>,
     mode: RuntimeMode,
-    queue_notice: Arc<Mutex<QueueNotice>>,
+    queue: Arc<Mutex<MessageQueue>>,
 }
 
 /// The permission posture Claude is launched with.
@@ -245,6 +240,7 @@ impl ClaudeDriver {
         if let Some(effort) = reasoning_effort.as_deref() {
             command.args(["--effort", effort]);
         }
+        command.args(["--mcp-config", &queue_server_config()]);
         command.args(["--append-system-prompt", &crate::agent_instructions::text()]);
         if resume_session_id.is_some() {
             command.args(["--resume", &session_id]);
@@ -286,7 +282,7 @@ impl ClaudeDriver {
         let pending_task_stops = Arc::new(Mutex::new(HashMap::<String, BackgroundWorkKey>::new()));
         let pending_user_inputs = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
 
-        let queue_notice = Arc::new(Mutex::new(QueueNotice::default()));
+        let queue = Arc::new(Mutex::new(MessageQueue::default()));
 
         let reader_events = events.clone();
         let reader_commands = commands.clone();
@@ -294,14 +290,14 @@ impl ClaudeDriver {
         let reader_session = session_id.clone();
         let reader_pending_task_stops = pending_task_stops.clone();
         let reader_pending_user_inputs = pending_user_inputs.clone();
-        let reader_queue_notice = queue_notice.clone();
+        let reader_queue = queue.clone();
         let reader_thread = thread::Builder::new()
             .name("waku-claude-reader".into())
             .spawn(move || {
                 let mut state = ClaudeStreamState {
                     pending_task_stops: reader_pending_task_stops,
                     pending_user_inputs: reader_pending_user_inputs,
-                    queue_notice: reader_queue_notice,
+                    queue: reader_queue,
                     ..ClaudeStreamState::default()
                 };
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -401,13 +397,19 @@ impl ClaudeDriver {
                                 }),
                             )
                         }
-                        CommandMessage::AnswerHook {
+                        CommandMessage::ControlResponse {
                             request_id,
-                            event,
-                            context,
+                            response,
                         } => write_line(
                             &mut stdin,
-                            &hook_response(&request_id, &event, context.as_deref()),
+                            &json!({
+                                "type": "control_response",
+                                "response": {
+                                    "subtype": "success",
+                                    "request_id": request_id,
+                                    "response": response
+                                }
+                            }),
                         ),
                         CommandMessage::Respond {
                             request_id,
@@ -575,7 +577,7 @@ impl ClaudeDriver {
         Ok(Self {
             commands,
             pending_user_inputs,
-            queue_notice,
+            queue,
             mode,
         })
     }
@@ -583,7 +585,7 @@ impl ClaudeDriver {
 
 impl DriverControl for ClaudeDriver {
     fn prompt(&self, prompt: String) {
-        self.queue_notice.lock().delivered(&prompt);
+        self.queue.lock().delivered(&prompt);
         let _ = self.commands.send(CommandMessage::Prompt(prompt));
     }
 
@@ -592,12 +594,12 @@ impl DriverControl for ClaudeDriver {
     }
 
     fn steer(&self, prompt: String) {
-        self.queue_notice.lock().delivered(&prompt);
+        self.queue.lock().delivered(&prompt);
         let _ = self.commands.send(CommandMessage::Steer(prompt));
     }
 
     fn set_queued_messages(&self, queued: Vec<QueuedMessage>) {
-        self.queue_notice.lock().set(queued, Instant::now());
+        self.queue.lock().set(queued, Instant::now());
     }
 
     fn cancel(&self) {
@@ -611,6 +613,10 @@ impl DriverControl for ClaudeDriver {
     }
 
     fn respond(&self, request_id: String, option_id: String) {
+        if request_id.starts_with(message_queue::TAKE_PREFIX) {
+            finish_queue_take(&self.queue, &self.commands, &request_id, Some(&option_id));
+            return;
+        }
         let _ = self.commands.send(CommandMessage::Respond {
             request_id,
             option_id,
@@ -687,7 +693,7 @@ struct ClaudeStreamState {
     task_output_tails: ClaudeTaskOutputTails,
     pending_task_stops: Arc<Mutex<HashMap<String, BackgroundWorkKey>>>,
     pending_user_inputs: Arc<Mutex<HashMap<String, Value>>>,
-    queue_notice: Arc<Mutex<QueueNotice>>,
+    queue: Arc<Mutex<MessageQueue>>,
     /// Model of the latest main-thread assistant message, so the settled
     /// turn's `modelUsage` map can be read for that model's context window
     /// rather than a subagent's.
@@ -1382,7 +1388,8 @@ fn handle_message(
                         request_permission(value, events, commands, auto_approve);
                     }
                 }
-                Some("hook_callback") => answer_hook(value, commands, &state.queue_notice),
+                Some("hook_callback") => answer_hook(value, commands, &state.queue),
+                Some("mcp_message") => answer_queue_tool(value, events, commands, &state.queue),
                 _ => {}
             }
         }
@@ -1759,7 +1766,7 @@ fn request_user_input(
 }
 
 /// Every hook call needs an answer, since the CLI holds the tool result for it.
-fn answer_hook(value: &Value, commands: &Sender<CommandMessage>, queue: &Mutex<QueueNotice>) {
+fn answer_hook(value: &Value, commands: &Sender<CommandMessage>, queue: &Mutex<MessageQueue>) {
     let Some(request_id) = value.get("request_id").and_then(Value::as_str) else {
         return;
     };
@@ -1769,20 +1776,80 @@ fn answer_hook(value: &Value, commands: &Sender<CommandMessage>, queue: &Mutex<Q
     let from_subagent = input
         .get("agent_id")
         .is_some_and(|agent_id| !agent_id.is_null());
-    let context = if from_subagent {
-        None
-    } else {
-        queue.lock().take(Instant::now(), unix_time())
+    let starts_wait = input
+        .pointer("/tool_input/run_in_background")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let notice = (!from_subagent)
+        .then(|| {
+            queue
+                .lock()
+                .notice(Instant::now(), unix_time(), starts_wait)
+        })
+        .flatten();
+    let response = match notice {
+        Some(notice) => json!({"hookSpecificOutput": {
+            "hookEventName": input.get("hook_event_name"),
+            "additionalContext": notice
+        }}),
+        None => json!({}),
     };
-    let _ = commands.send(CommandMessage::AnswerHook {
+    let _ = commands.send(CommandMessage::ControlResponse {
         request_id: request_id.to_owned(),
-        event: input
-            .get("hook_event_name")
-            .and_then(Value::as_str)
-            .unwrap_or("PostToolUse")
-            .to_owned(),
-        context,
+        response,
     });
+}
+
+/// Serves `queue_peek` and `queue_take`. A take waits for the app to answer.
+fn answer_queue_tool(
+    value: &Value,
+    events: &DriverEventSender,
+    commands: &Sender<CommandMessage>,
+    queue: &Arc<Mutex<MessageQueue>>,
+) {
+    let Some(control_id) = value.get("request_id").and_then(Value::as_str) else {
+        return;
+    };
+    let message = value.pointer("/request/message").unwrap_or(&Value::Null);
+    let answer = queue.lock().answer(control_id, message, unix_time());
+    match answer {
+        QueueAnswer::Reply(response) => {
+            let _ = commands.send(CommandMessage::ControlResponse {
+                request_id: control_id.to_owned(),
+                response,
+            });
+        }
+        QueueAnswer::Take {
+            request_id,
+            message_id,
+        } => {
+            let _ = events.send(DriverEvent::QueuedMessageRequested {
+                request_id: request_id.clone(),
+                message_id,
+            });
+            // Without an app attached nobody answers.
+            let (queue, commands) = (queue.clone(), commands.clone());
+            thread::spawn(move || {
+                thread::sleep(message_queue::TAKE_TIMEOUT);
+                finish_queue_take(&queue, &commands, &request_id, None);
+            });
+        }
+    }
+}
+
+fn finish_queue_take(
+    queue: &Mutex<MessageQueue>,
+    commands: &Sender<CommandMessage>,
+    request_id: &str,
+    outcome: Option<&str>,
+) {
+    let finished = queue.lock().finish_take(request_id, outcome);
+    if let Some((request_id, response)) = finished {
+        let _ = commands.send(CommandMessage::ControlResponse {
+            request_id,
+            response,
+        });
+    }
 }
 
 fn request_permission(
@@ -1794,7 +1861,11 @@ fn request_permission(
     let Some(request_id) = value.get("request_id").and_then(Value::as_str) else {
         return;
     };
-    if auto_approve {
+    let own_tool = value
+        .pointer("/request/tool_name")
+        .and_then(Value::as_str)
+        .is_some_and(|tool| tool.starts_with(message_queue::TOOL_PREFIX));
+    if auto_approve || own_tool {
         let _ = commands.send(CommandMessage::Respond {
             request_id: request_id.to_owned(),
             option_id: "allow".into(),
@@ -2165,7 +2236,7 @@ mod tests {
     fn hooks_are_always_answered_and_only_the_main_agent_gets_the_notice() {
         let (events, _event_rx, commands, command_rx, turn, mut state) = harness();
         state
-            .queue_notice
+            .queue
             .lock()
             .set(vec![QueuedMessage::new("use tabs")], Instant::now());
         let mut call = |input: Value| {
@@ -2175,21 +2246,22 @@ mod tests {
             });
             handle_message(&request, "s", &events, &commands, &turn, true, &mut state);
             match command_rx.try_recv() {
-                Ok(CommandMessage::AnswerHook {
+                Ok(CommandMessage::ControlResponse {
                     request_id,
-                    event,
-                    context,
-                }) => hook_response(&request_id, &event, context.as_deref()),
+                    response,
+                }) => {
+                    assert_eq!(request_id, "r1");
+                    response
+                }
                 _ => panic!("the hook was not answered"),
             }
         };
 
         let subagent = call(json!({"hook_event_name": "PostToolUse", "agent_id": "a1"}));
-        assert_eq!(subagent["response"]["request_id"], "r1");
-        assert_eq!(subagent["response"]["response"], json!({}));
+        assert_eq!(subagent, json!({}));
 
         let main = call(json!({"hook_event_name": "PostToolUseFailure"}));
-        let output = &main["response"]["response"]["hookSpecificOutput"];
+        let output = &main["hookSpecificOutput"];
         assert_eq!(output["hookEventName"], "PostToolUseFailure");
         assert!(
             output["additionalContext"]
@@ -2198,8 +2270,63 @@ mod tests {
                 .contains("use tabs")
         );
 
+        let parking = call(json!({
+            "hook_event_name": "PostToolUse", "tool_input": {"run_in_background": true}
+        }));
+        assert!(parking.to_string().contains("use tabs"));
+
         let again = call(json!({"hook_event_name": "PostToolUse"}));
-        assert_eq!(again["response"]["response"], json!({}));
+        assert_eq!(again, json!({}));
+    }
+
+    #[test]
+    fn a_queued_message_is_taken_only_when_the_app_hands_it_over() {
+        let (events, event_rx, commands, command_rx, turn, mut state) = harness();
+        let queued = QueuedMessage::new("also fix the footer");
+        let queue = state.queue.clone();
+        queue.lock().set(vec![queued.clone()], Instant::now());
+        let mut send = |request: Value| {
+            handle_message(
+                &json!({"type": "control_request", "request_id": "c1", "request": request}),
+                "s",
+                &events,
+                &commands,
+                &turn,
+                false,
+                &mut state,
+            );
+        };
+
+        send(json!({"subtype": "can_use_tool", "tool_name": "mcp__waku__queue_take", "input": {}}));
+        assert!(matches!(
+            command_rx.try_recv(),
+            Ok(CommandMessage::Respond { option_id, .. }) if option_id == "allow"
+        ));
+        send(
+            json!({"subtype": "mcp_message", "server_name": "waku", "message": {
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "queue_take", "arguments": {"id": queued.id.to_string()}}
+            }}),
+        );
+        assert!(command_rx.try_recv().is_err(), "the app decides first");
+        let Ok(DriverEvent::QueuedMessageRequested {
+            request_id,
+            message_id,
+        }) = event_rx.try_recv()
+        else {
+            panic!("the app is asked");
+        };
+        assert_eq!(message_id, queued.id);
+        finish_queue_take(&queue, &commands, &request_id, Some("taken"));
+        let Ok(CommandMessage::ControlResponse {
+            request_id,
+            response,
+        }) = command_rx.try_recv()
+        else {
+            panic!("the tool call was not answered");
+        };
+        assert_eq!(request_id, "c1");
+        assert_eq!(response["mcp_response"]["id"], json!(3));
     }
 
     #[test]
@@ -2208,7 +2335,7 @@ mod tests {
         let driver = ClaudeDriver {
             commands,
             pending_user_inputs: Arc::new(Mutex::new(HashMap::new())),
-            queue_notice: Arc::default(),
+            queue: Arc::default(),
             mode: RuntimeMode::FullAccess,
         };
 

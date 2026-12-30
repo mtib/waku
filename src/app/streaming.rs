@@ -506,6 +506,15 @@ impl Waku {
                     session.updated_at = unix_time();
                 }
             }
+            DriverEvent::QueuedMessageRequested {
+                request_id,
+                message_id,
+            } => {
+                let outcome = self.hand_over_queued_message(session_id, message_id, runtime);
+                // After the steer, so the message is waiting when the agent
+                // reads this answer.
+                runtime.driver.respond(request_id, outcome.to_owned());
+            }
             DriverEvent::SteerRejected { message, reason } => {
                 let submission = runtime
                     .pending_steers

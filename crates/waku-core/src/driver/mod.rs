@@ -7,10 +7,10 @@ mod claude;
 mod codex;
 mod computer_use;
 mod deepseek;
+mod message_queue;
 mod opencode;
 mod opencode_computer_use;
 mod pi;
-mod queue_notice;
 mod support;
 mod title_refresh;
 

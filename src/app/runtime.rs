@@ -3046,6 +3046,50 @@ impl Waku {
         cx.notify();
     }
 
+    /// Steers a queued message the agent asked for into its turn. `runtime` is
+    /// out of the map while its events are handled.
+    pub(super) fn hand_over_queued_message(
+        &mut self,
+        session_id: Uuid,
+        message_id: Uuid,
+        runtime: &mut SessionRuntime,
+    ) -> &'static str {
+        let Some(session) = self
+            .state
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+        else {
+            return "gone";
+        };
+        let Some(message) = session
+            .queued_messages
+            .iter()
+            .find(|message| message.id == message_id)
+        else {
+            return "gone";
+        };
+        if !session_has_active_provider_turn(session) || !runtime.driver.supports_steer() {
+            return "later";
+        }
+        let submission = ComposerSubmission::from_queued_message(message.clone());
+        let provider_prompt = queue_note::with_queue_note(
+            self.resolve_skill_submission(session.provider, &submission.prompt),
+            &submission,
+            Some(session),
+            unix_time(),
+        );
+        runtime.driver.steer(provider_prompt);
+        runtime.pending_steers.push_back(submission);
+        if let Some(session) = self.state.session_mut(session_id) {
+            session
+                .queued_messages
+                .retain(|message| message.id != message_id);
+            session.updated_at = unix_time();
+        }
+        "taken"
+    }
+
     pub(super) fn session_can_steer(&self, session: &AgentSession) -> bool {
         session_has_active_provider_turn(session)
             && self
@@ -3685,6 +3729,7 @@ impl Waku {
                         | DriverEvent::PromptSubmitted { .. }
                         | DriverEvent::SteerAccepted { .. }
                         | DriverEvent::SteerRejected { .. }
+                        | DriverEvent::QueuedMessageRequested { .. }
                         | DriverEvent::TurnFinished { .. }
                         | DriverEvent::Error(_)
                         | DriverEvent::ProcessExited

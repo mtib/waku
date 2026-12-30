@@ -99,6 +99,13 @@ pub fn event_to_wire(event: DriverEvent) -> anyhow::Result<WireDriverEvent> {
             json!({ "message": message, "turnId": turn_id, "messageId": message_id }),
         ),
         DriverEvent::SteerAccepted { message } => ("steerAccepted", json!({ "message": message })),
+        DriverEvent::QueuedMessageRequested {
+            request_id,
+            message_id,
+        } => (
+            "queuedMessageRequested",
+            json!({ "requestId": request_id, "messageId": message_id }),
+        ),
         DriverEvent::SteerRejected { message, reason } => (
             "steerRejected",
             json!({ "message": message, "reason": reason }),
@@ -189,6 +196,13 @@ pub fn event_from_wire(event: WireDriverEvent) -> anyhow::Result<DriverEvent> {
                 message: steer.message,
             }
         }
+        "queuedMessageRequested" => {
+            let request: QueuedMessageRequestWire = serde_json::from_value(payload)?;
+            DriverEvent::QueuedMessageRequested {
+                request_id: request.request_id,
+                message_id: request.message_id,
+            }
+        }
         "steerRejected" => {
             let steer: RejectedSteerWire = serde_json::from_value(payload)?;
             DriverEvent::SteerRejected {
@@ -264,6 +278,13 @@ struct ComputerUseWire {
 #[derive(Deserialize)]
 struct AcceptedSteerWire {
     message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueuedMessageRequestWire {
+    request_id: String,
+    message_id: Uuid,
 }
 
 #[derive(Deserialize)]

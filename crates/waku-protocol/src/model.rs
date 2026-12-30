@@ -1956,6 +1956,13 @@ pub enum DriverEvent {
         message: String,
         reason: String,
     },
+    /// The agent asked for a message the user queued. The app steers it into
+    /// the turn if it still has it, and answers `request_id` with `taken`,
+    /// `gone` or `later`.
+    QueuedMessageRequested {
+        request_id: String,
+        message_id: Uuid,
+    },
     /// Context-window occupancy reported by the live stream. Fields arrive at
     /// different moments — token counts with each assistant message, the
     /// window size with the settled turn — so each is optional and the app
