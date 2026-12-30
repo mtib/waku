@@ -330,6 +330,8 @@ struct ComposerSubmission {
     prompt: String,
     display_content: Option<String>,
     attachments: Vec<MessageAttachment>,
+    /// When the message entered the follow-up queue, if it waited there.
+    queued_at: Option<u64>,
 }
 
 impl ComposerSubmission {
@@ -338,11 +340,18 @@ impl ComposerSubmission {
             prompt,
             display_content: None,
             attachments: Vec::new(),
+            queued_at: None,
         }
     }
 
     fn into_queued_message(self) -> QueuedMessage {
-        QueuedMessage::with_presentation(self.prompt, self.display_content, self.attachments)
+        let mut message =
+            QueuedMessage::with_presentation(self.prompt, self.display_content, self.attachments);
+        // Going back into the queue does not make the message newer.
+        if let Some(queued_at) = self.queued_at {
+            message.created_at = queued_at;
+        }
+        message
     }
 
     fn from_queued_message(message: QueuedMessage) -> Self {
@@ -350,6 +359,7 @@ impl ComposerSubmission {
             prompt: message.content,
             display_content: message.display_content,
             attachments: message.attachments,
+            queued_at: Some(message.created_at),
         }
     }
 
@@ -1640,6 +1650,7 @@ mod goal_dialog;
 mod image_preview;
 mod message_preview;
 mod project_picker;
+mod queue_note;
 mod render;
 mod right_panel;
 mod runtime;

@@ -42,6 +42,9 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **Numbered lists:** the number column fits its widest number, so "10." no longer breaks across two lines.
 - **Messages while waiting on background tasks:** Enter queues them behind earlier ones, as during any other turn
   (upstream sends them at once). Ctrl+Enter or a queued message's Steer button still sends right away.
+- **Queued messages carry their time:** the agent gets a short note with a message that waited in the queue: when it was
+  queued, when it arrived, and how the agent's latest message at that moment began, so it can tell whether later work
+  already settled it. The transcript shows only what you wrote. Slash commands go without a note.
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 
 ## Build and install

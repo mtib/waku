@@ -480,7 +480,7 @@ impl Waku {
                 let submission = runtime
                     .pending_steers
                     .iter()
-                    .position(|submission| submission.prompt == message)
+                    .position(|submission| queue_note::delivered_as(submission, &message))
                     .and_then(|index| runtime.pending_steers.remove(index))
                     // Providers normally echo the exact transport text, but a
                     // normalized echo still acknowledges the oldest pending
@@ -491,8 +491,15 @@ impl Waku {
                 // it to the same turn so the transcript mirrors the provider
                 // conversation (no new turn boundary).
                 if let Some(session) = self.state.session_mut(session_id) {
+                    // A queued message went out with a note for the agent;
+                    // the transcript shows what the user wrote.
+                    let content = if submission.queued_at.is_some() {
+                        submission.prompt
+                    } else {
+                        message
+                    };
                     session.push_user_message_with_presentation(
-                        message,
+                        content,
                         submission.display_content,
                         submission.attachments,
                     );
@@ -503,7 +510,7 @@ impl Waku {
                 let submission = runtime
                     .pending_steers
                     .iter()
-                    .position(|submission| submission.prompt == message)
+                    .position(|submission| queue_note::delivered_as(submission, &message))
                     .and_then(|index| runtime.pending_steers.remove(index))
                     .or_else(|| runtime.pending_steers.pop_front())
                     .unwrap_or_else(|| ComposerSubmission::plain(message));

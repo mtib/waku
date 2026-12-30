@@ -2184,6 +2184,7 @@ impl Waku {
             prompt: submission,
             display_content,
             attachments,
+            queued_at: None,
         })
     }
 

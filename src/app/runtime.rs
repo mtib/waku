@@ -2172,6 +2172,7 @@ impl Waku {
                 prompt: provider_prompt,
                 display_content,
                 attachments: edit.attachments,
+                queued_at: None,
             },
             cx,
         );
@@ -3030,7 +3031,12 @@ impl Waku {
             self.enqueue_follow_up_submission(session.id, submission, cx);
             return;
         }
-        let provider_prompt = self.resolve_skill_submission(session.provider, &submission.prompt);
+        let provider_prompt = queue_note::with_queue_note(
+            self.resolve_skill_submission(session.provider, &submission.prompt),
+            &submission,
+            Some(&session),
+            unix_time(),
+        );
         if let Some(runtime) = self.runtimes.get_mut(&session.id) {
             runtime.driver.steer(provider_prompt);
             runtime.pending_steers.push_back(submission);
@@ -3507,8 +3513,15 @@ impl Waku {
         // and the transport. The user message keeps the typed slash form,
         // while templates expand and skills adopt provider-native syntax.
         // Claude's commands pass through untouched; its CLI owns expansion.
-        let prompt = submission.prompt;
-        let driver_prompt = self.resolve_provider_submission(provider, &prompt);
+        let driver_prompt = queue_note::with_queue_note(
+            self.resolve_provider_submission(provider, &submission.prompt),
+            &submission,
+            self.state
+                .sessions
+                .iter()
+                .find(|session| session.id == session_id),
+            unix_time(),
+        );
         // The turn and its user message landed at accept time. Their ids go
         // with the prompt so every other client attached to the runtime
         // mirrors the same rows instead of minting its own.

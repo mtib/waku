@@ -68,6 +68,11 @@ the upstream guidance further down still applies unless it is overridden here.
   for buttons but not for links inside text; restore the cursor and focus
   afterwards. Remove the output and temp dir when done. Put a stub `xdg-open`
   first on the copy's `PATH` to check what would be opened without opening it.
+- An isolated copy that can start agents (a linked `~/.claude`) must hold none of
+  the user's sessions: delete every row of `sessions`, `session_details` and
+  `messages` from its database first. A stray key otherwise resumes a real
+  conversation in its real project. Prefer driving it through its daemon (seed
+  the session with `saveTaskState`) over the mouse, which takes the user's focus.
 - If the harness can't exercise something, say so instead of claiming it works.
 
 ## Upstream pull requests
