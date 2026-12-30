@@ -10,6 +10,7 @@ mod deepseek;
 mod opencode;
 mod opencode_computer_use;
 mod pi;
+mod queue_notice;
 mod support;
 mod title_refresh;
 
@@ -22,8 +23,8 @@ use crossbeam_channel::{Receiver, SendError, Sender, unbounded};
 
 use crate::computer_use::ComputerToolRequest;
 use crate::model::{
-    BackgroundWorkKey, DriverEvent, GoalOperation, ProviderKind, ProviderResumeCursor, RuntimeMode,
-    UserInputAnswer,
+    BackgroundWorkKey, DriverEvent, GoalOperation, ProviderKind, ProviderResumeCursor,
+    QueuedMessage, RuntimeMode, UserInputAnswer,
 };
 
 /// Provider events remain synchronous to send from reader threads, while the
@@ -122,6 +123,11 @@ impl DriverHandle {
         self.inner.respond_user_input(request_id, answers);
     }
 
+    /// The session's follow-ups that wait for the current turn, oldest first.
+    pub fn set_queued_messages(&self, queued: Vec<QueuedMessage>) {
+        self.inner.set_queued_messages(queued);
+    }
+
     /// Read or mutate the provider-persisted thread goal. Outcomes arrive
     /// asynchronously as `DriverEvent::GoalUpdated` or `DriverEvent::Error`.
     pub fn goal(&self, operation: GoalOperation) {
@@ -164,6 +170,9 @@ pub trait DriverControl: Send + Sync {
     fn stop_background_work(&self, _key: BackgroundWorkKey, _control_id: String) {}
     fn respond(&self, request_id: String, option_id: String);
     fn respond_user_input(&self, _request_id: String, _answers: Vec<UserInputAnswer>) {}
+    /// Lets a transport that can reach a working agent tell it what is waiting.
+    /// The queue itself stays with the client, which delivers it.
+    fn set_queued_messages(&self, _queued: Vec<QueuedMessage>) {}
     /// Providers without persisted goals ignore the request; the UI only
     /// offers goal controls where the provider reports one.
     fn goal(&self, _operation: GoalOperation) {}

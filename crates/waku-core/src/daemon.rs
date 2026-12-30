@@ -20,7 +20,7 @@ use crate::computer_use::{ComputerTarget, ComputerUsePhase, ComputerUseState};
 use crate::driver::{self, DriverHandle, DriverStartOptions, SessionOptions};
 use crate::model::{
     ActivityKind, AgentSession, Checkpoint, CheckpointStatus, DriverEvent, PermissionOption,
-    Project, ProviderKind, ProviderResumeCursor, SessionStatus,
+    Project, ProviderKind, ProviderResumeCursor, QueuedMessage, SessionStatus,
 };
 use crate::persistence::{ComposerDraftStore, PersistedState, StateStore};
 use crate::settings::DaemonSettingsStore;
@@ -424,11 +424,17 @@ impl Backend for WakuBackend {
                             .find(|session| session.id == session_id)
                             .cloned()
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 // The save above can adopt full transcripts for every session
                 // the client touched. Keep only the recent window resident;
                 // the echoed clones above still carry the saved detail.
                 trim_resident_transcripts(&mut state, &active_runtimes.keys().copied().collect());
+                drop(state);
+                for session in &sessions {
+                    if active_runtimes.contains_key(&session.id) {
+                        self.forward_queued_messages(session.id, session.queued_messages.clone());
+                    }
+                }
                 Ok(ResponsePayload::TaskStateSaved { sessions })
             }
             Command::RemoveSession => {
@@ -817,6 +823,16 @@ impl Backend for WakuBackend {
                 self.sessions
                     .lock()
                     .insert(session_id, (runtime_id, handle));
+                let queued = self
+                    .task_state
+                    .lock()
+                    .sessions
+                    .iter()
+                    .find(|session| session.id == session_id)
+                    .map(|session| session.queued_messages.clone());
+                if let Some(queued) = queued {
+                    self.forward_queued_messages(session_id, queued);
+                }
                 Ok(ResponsePayload::Started { supports_steer })
             }
             Command::CloseSession => {
@@ -953,6 +969,19 @@ fn preserve_daemon_checkpoints(existing: &AgentSession, incoming: &mut AgentSess
 }
 
 impl WakuBackend {
+    /// Clients own the queue and only save it; a running provider learns about
+    /// it from here.
+    fn forward_queued_messages(&self, session_id: Uuid, queued: Vec<QueuedMessage>) {
+        let driver = self
+            .sessions
+            .lock()
+            .get(&session_id)
+            .map(|(_, driver)| driver.clone());
+        if let Some(driver) = driver {
+            driver.set_queued_messages(queued);
+        }
+    }
+
     /// Fork a response using only daemon-host state.
     ///
     /// A browser must never reconstruct or persist this operation itself:

@@ -45,6 +45,10 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
 - **Queued messages carry their time:** the agent gets a short note with a message that waited in the queue: when it was
   queued, when it arrived, and how the agent's latest message at that moment began, so it can tell whether later work
   already settled it. The transcript shows only what you wrote. Slash commands go without a note.
+- **Agents hear about queued messages:** while Claude Code works, its next tool result tells it what you queued, once per
+  message, so a correction can take effect before the turn ends. The message itself still waits its turn and arrives as
+  usual. Deleting or editing one that was already announced is passed on too. Nothing is sent once the agent only waits
+  for a background task, since it runs no tools then (`crates/waku-core/src/driver/queue_notice.rs`).
 - **Artifacts:** a right-panel surface with the pictures, logs and other files the agent read in the session, newest
   first, with a filter per type. Pictures (including screenshots a tool returned) open as the agent saw them, even if the
   file changed since. Agents read most text through the shell, so those files are worked out from the commands (`cat`,

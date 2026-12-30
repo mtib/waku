@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow};
 use crossbeam_channel::{Sender, unbounded};
@@ -34,19 +34,26 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::activity;
+use super::queue_notice::QueueNotice;
 use crate::driver::{
     DriverControl, DriverEventSender, DriverEventSink, DriverStartOptions, SessionOptions,
 };
 use crate::model::{
     ActivityKind, BackgroundWorkEvent, BackgroundWorkItem, BackgroundWorkKey, BackgroundWorkKind,
-    BackgroundWorkStatus, DriverEvent, PermissionOption, ProviderResumeCursor, RuntimeMode,
-    UserInputAnswer, UserInputOption, UserInputQuestion, unix_time_millis,
+    BackgroundWorkStatus, DriverEvent, PermissionOption, ProviderResumeCursor, QueuedMessage,
+    RuntimeMode, UserInputAnswer, UserInputOption, UserInputQuestion, unix_time, unix_time_millis,
 };
 
 enum CommandMessage {
     Prompt(String),
     Steer(String),
     Cancel,
+    /// Answers a tool-result hook, with text to add to the result if any.
+    AnswerHook {
+        request_id: String,
+        event: String,
+        context: Option<String>,
+    },
     Respond {
         request_id: String,
         option_id: String,
@@ -76,6 +83,34 @@ fn user_message_payload(text: &str) -> Value {
     })
 }
 
+/// Registers a hook the CLI calls over this same transport after every tool,
+/// which is the one point where text can reach a working agent without being a
+/// message from the user. Verified against the real CLI (2.1.354).
+fn initialize_request() -> Value {
+    let hook = json!([{"hookCallbackIds": ["waku-queue"], "timeout": 10}]);
+    json!({
+        "type": "control_request",
+        "request_id": "waku-initialize",
+        "request": {
+            "subtype": "initialize",
+            "hooks": {"PostToolUse": hook, "PostToolUseFailure": hook}
+        }
+    })
+}
+
+fn hook_response(request_id: &str, event: &str, context: Option<&str>) -> Value {
+    let response = match context {
+        Some(context) => json!({
+            "hookSpecificOutput": {"hookEventName": event, "additionalContext": context}
+        }),
+        None => json!({}),
+    };
+    json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": request_id, "response": response}
+    })
+}
+
 fn stop_task_request(request_id: u64, task_id: &str) -> Value {
     json!({
         "type": "control_request",
@@ -88,6 +123,7 @@ pub struct ClaudeDriver {
     commands: Sender<CommandMessage>,
     pending_user_inputs: Arc<Mutex<HashMap<String, Value>>>,
     mode: RuntimeMode,
+    queue_notice: Arc<Mutex<QueueNotice>>,
 }
 
 /// The permission posture Claude is launched with.
@@ -250,18 +286,22 @@ impl ClaudeDriver {
         let pending_task_stops = Arc::new(Mutex::new(HashMap::<String, BackgroundWorkKey>::new()));
         let pending_user_inputs = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
 
+        let queue_notice = Arc::new(Mutex::new(QueueNotice::default()));
+
         let reader_events = events.clone();
         let reader_commands = commands.clone();
         let reader_turn = turn_active.clone();
         let reader_session = session_id.clone();
         let reader_pending_task_stops = pending_task_stops.clone();
         let reader_pending_user_inputs = pending_user_inputs.clone();
+        let reader_queue_notice = queue_notice.clone();
         let reader_thread = thread::Builder::new()
             .name("waku-claude-reader".into())
             .spawn(move || {
                 let mut state = ClaudeStreamState {
                     pending_task_stops: reader_pending_task_stops,
                     pending_user_inputs: reader_pending_user_inputs,
+                    queue_notice: reader_queue_notice,
                     ..ClaudeStreamState::default()
                 };
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -294,6 +334,9 @@ impl ClaudeDriver {
                 let mut stdin = stdin;
                 let mut next_request_id = 0_u64;
                 let mut current_model = launch_model;
+                // A dead pipe shows up again, and is reported, at the first
+                // prompt.
+                let _ = write_line(&mut stdin, &initialize_request());
                 while let Ok(message) = command_rx.recv() {
                     let written = match message {
                         CommandMessage::Prompt(text) => {
@@ -358,6 +401,14 @@ impl ClaudeDriver {
                                 }),
                             )
                         }
+                        CommandMessage::AnswerHook {
+                            request_id,
+                            event,
+                            context,
+                        } => write_line(
+                            &mut stdin,
+                            &hook_response(&request_id, &event, context.as_deref()),
+                        ),
                         CommandMessage::Respond {
                             request_id,
                             option_id,
@@ -524,6 +575,7 @@ impl ClaudeDriver {
         Ok(Self {
             commands,
             pending_user_inputs,
+            queue_notice,
             mode,
         })
     }
@@ -531,6 +583,7 @@ impl ClaudeDriver {
 
 impl DriverControl for ClaudeDriver {
     fn prompt(&self, prompt: String) {
+        self.queue_notice.lock().delivered(&prompt);
         let _ = self.commands.send(CommandMessage::Prompt(prompt));
     }
 
@@ -539,7 +592,12 @@ impl DriverControl for ClaudeDriver {
     }
 
     fn steer(&self, prompt: String) {
+        self.queue_notice.lock().delivered(&prompt);
         let _ = self.commands.send(CommandMessage::Steer(prompt));
+    }
+
+    fn set_queued_messages(&self, queued: Vec<QueuedMessage>) {
+        self.queue_notice.lock().set(queued, Instant::now());
     }
 
     fn cancel(&self) {
@@ -629,6 +687,7 @@ struct ClaudeStreamState {
     task_output_tails: ClaudeTaskOutputTails,
     pending_task_stops: Arc<Mutex<HashMap<String, BackgroundWorkKey>>>,
     pending_user_inputs: Arc<Mutex<HashMap<String, Value>>>,
+    queue_notice: Arc<Mutex<QueueNotice>>,
     /// Model of the latest main-thread assistant message, so the settled
     /// turn's `modelUsage` map can be read for that model's context window
     /// rather than a subagent's.
@@ -1316,11 +1375,15 @@ fn handle_message(
             handle_claude_system(value, session_id, events, state);
         }
         Some("control_request") => {
-            if value.pointer("/request/subtype").and_then(Value::as_str) == Some("can_use_tool") {
-                begin_unprompted_turn(turn_active, state, events);
-                if !request_user_input(value, events, state) {
-                    request_permission(value, events, commands, auto_approve);
+            match value.pointer("/request/subtype").and_then(Value::as_str) {
+                Some("can_use_tool") => {
+                    begin_unprompted_turn(turn_active, state, events);
+                    if !request_user_input(value, events, state) {
+                        request_permission(value, events, commands, auto_approve);
+                    }
                 }
+                Some("hook_callback") => answer_hook(value, commands, &state.queue_notice),
+                _ => {}
             }
         }
         Some("control_response") => {
@@ -1695,6 +1758,33 @@ fn request_user_input(
     true
 }
 
+/// Every hook call needs an answer, since the CLI holds the tool result for it.
+fn answer_hook(value: &Value, commands: &Sender<CommandMessage>, queue: &Mutex<QueueNotice>) {
+    let Some(request_id) = value.get("request_id").and_then(Value::as_str) else {
+        return;
+    };
+    let input = value.pointer("/request/input").unwrap_or(&Value::Null);
+    // The queue is for the main agent; a subagent would report the notice as
+    // read while the main agent never saw it.
+    let from_subagent = input
+        .get("agent_id")
+        .is_some_and(|agent_id| !agent_id.is_null());
+    let context = if from_subagent {
+        None
+    } else {
+        queue.lock().take(Instant::now(), unix_time())
+    };
+    let _ = commands.send(CommandMessage::AnswerHook {
+        request_id: request_id.to_owned(),
+        event: input
+            .get("hook_event_name")
+            .and_then(Value::as_str)
+            .unwrap_or("PostToolUse")
+            .to_owned(),
+        context,
+    });
+}
+
 fn request_permission(
     value: &Value,
     events: &impl DriverEventSink,
@@ -2022,12 +2112,103 @@ mod tests {
         );
     }
 
+    /// The driver end to end: the first tool result carries the notice, the
+    /// model reads it, and the queue itself is left alone. Ignored by default:
+    /// needs the CLI installed, credentials, and the network.
+    #[test]
+    #[ignore = "requires an installed, authenticated claude"]
+    fn a_working_claude_is_told_about_queued_messages() {
+        let binary =
+            crate::command_env::find_executable("claude").expect("claude is not installed");
+        let (events, event_rx) = crate::driver::test_event_channel();
+        let driver = ClaudeDriver::start(
+            DriverStartOptions {
+                binary,
+                cwd: std::env::temp_dir(),
+                mode: RuntimeMode::FullAccess,
+                model: Some("haiku".into()),
+                reasoning_effort: None,
+                service_tier: None,
+                context_window: None,
+                agent_preset: None,
+                computer_use_enabled: false,
+                provider_cursor: None,
+            },
+            events,
+        )
+        .expect("the streaming session should start");
+        driver.prompt(
+            "Run `sleep 3` with Bash, then `echo two` with Bash as a separate call, then reply \
+             with exactly: FIRST DONE"
+                .into(),
+        );
+        driver.set_queued_messages(vec![QueuedMessage::new(
+            "Correction to what you are doing now: end your reply with the word BANANA.",
+        )]);
+
+        let mut text = String::new();
+        while let Ok(event) = event_rx.recv_timeout(Duration::from_secs(120)) {
+            match event {
+                DriverEvent::TextDelta(delta) => text.push_str(&delta),
+                DriverEvent::TurnFinished { success, .. } => {
+                    assert!(success);
+                    break;
+                }
+                DriverEvent::Error(error) => panic!("the CLI reported: {error}"),
+                _ => {}
+            }
+        }
+        assert!(text.contains("BANANA"), "got {text:?}");
+    }
+
+    #[test]
+    fn hooks_are_always_answered_and_only_the_main_agent_gets_the_notice() {
+        let (events, _event_rx, commands, command_rx, turn, mut state) = harness();
+        state
+            .queue_notice
+            .lock()
+            .set(vec![QueuedMessage::new("use tabs")], Instant::now());
+        let mut call = |input: Value| {
+            let request = json!({
+                "type": "control_request", "request_id": "r1",
+                "request": {"subtype": "hook_callback", "callback_id": "waku-queue", "input": input}
+            });
+            handle_message(&request, "s", &events, &commands, &turn, true, &mut state);
+            match command_rx.try_recv() {
+                Ok(CommandMessage::AnswerHook {
+                    request_id,
+                    event,
+                    context,
+                }) => hook_response(&request_id, &event, context.as_deref()),
+                _ => panic!("the hook was not answered"),
+            }
+        };
+
+        let subagent = call(json!({"hook_event_name": "PostToolUse", "agent_id": "a1"}));
+        assert_eq!(subagent["response"]["request_id"], "r1");
+        assert_eq!(subagent["response"]["response"], json!({}));
+
+        let main = call(json!({"hook_event_name": "PostToolUseFailure"}));
+        let output = &main["response"]["response"]["hookSpecificOutput"];
+        assert_eq!(output["hookEventName"], "PostToolUseFailure");
+        assert!(
+            output["additionalContext"]
+                .as_str()
+                .unwrap()
+                .contains("use tabs")
+        );
+
+        let again = call(json!({"hook_event_name": "PostToolUse"}));
+        assert_eq!(again["response"]["response"], json!({}));
+    }
+
     #[test]
     fn steering_is_advertised_and_rides_the_command_channel() {
         let (commands, command_rx) = unbounded();
         let driver = ClaudeDriver {
             commands,
             pending_user_inputs: Arc::new(Mutex::new(HashMap::new())),
+            queue_notice: Arc::default(),
             mode: RuntimeMode::FullAccess,
         };
 
