@@ -2927,6 +2927,9 @@ pub enum ComposerEvent {
     /// Primary modifier + Enter: deliver the prompt into the running turn
     /// instead of queueing it behind the turn.
     SubmitSteer(String),
+    /// Enter in an empty composer: resume a session that was cut off or still
+    /// has queued messages.
+    SubmitEmpty,
     /// Primary modifier + Enter in an empty composer: activate the oldest
     /// queued follow-up's Steer control.
     SteerQueued,
@@ -2971,9 +2974,11 @@ impl ComposerInput {
             cx.subscribe(&input, |composer, _, event: &InputEvent, cx| match event {
                 InputEvent::Submit(raw) => {
                     // The prompt is consumed by sending it, and whitespace
-                    // alone is nothing to send.
+                    // alone is no prompt.
                     let value = raw.trim().to_owned();
-                    if !value.is_empty() {
+                    if value.is_empty() {
+                        cx.emit(ComposerEvent::SubmitEmpty);
+                    } else {
                         composer.input.update(cx, |input, cx| input.clear(cx));
                         cx.emit(ComposerEvent::Submit(value));
                     }
@@ -3181,6 +3186,12 @@ mod tests {
             })
             .detach();
         });
+
+        cx.simulate_keystrokes("enter");
+        assert!(matches!(
+            events.borrow().last(),
+            Some(ComposerEvent::SubmitEmpty)
+        ));
 
         cx.simulate_keystrokes("secondary-enter");
         assert!(matches!(

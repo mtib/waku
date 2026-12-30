@@ -1195,6 +1195,10 @@ composer.preparing_task:
   en: Preparing task…
 composer.queue_followup:
   en: Queue as follow-up (⏎)
+composer.continue_agent:
+  en: Continue where the agent left off (⏎)
+composer.send_next_queued:
+  en: Send the next queued message (⏎)
 composer.message:
   en: Message
 composer.queue_placeholder:

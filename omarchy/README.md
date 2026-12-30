@@ -51,6 +51,13 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
   transcript like one you steered; the rest arrive after the turn as usual, and a message you edited, sent or removed
   first can't be taken. The tools run in the daemon over Claude Code's own stream. An agent that only waits for a
   background task runs no tools, so it can't look then (`crates/waku-core/src/driver/message_queue.rs`).
+- **Empty send resumes:** after a restart or a stop, the send button (or Enter in the empty composer) picks up what was
+  left: a turn that was cut off gets "Continue where you left off.", with queued messages following when it ends; if the
+  turn had ended, the next queued message is sent. With nothing left to do the button stays disabled.
+- **Long sessions with many pictures keep saving:** the daemon stores each picture an agent reads and passes on a
+  reference. Upstream sends every picture back inline on each save, until the save passes the 48 MiB message limit and
+  the app loses its daemon for good ("Could not save local state"). A lost connection to a running daemon is now
+  restored without touching its agents, and a message over the limit fails with an error instead.
 - **Artifacts:** a right-panel surface with the pictures, logs and other files the agent read in the session, newest
   first, with a filter per type. Pictures (including screenshots a tool returned) open as the agent saw them, even if the
   file changed since. Agents read most text through the shell, so those files are worked out from the commands (`cat`,

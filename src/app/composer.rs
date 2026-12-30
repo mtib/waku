@@ -49,6 +49,32 @@ pub(super) fn composer_submit_action(
     }
 }
 
+/// What an empty send does for a session that stopped with work left.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SessionResumeAction {
+    /// The latest turn was cut off: ask the agent to carry on with it.
+    Continue,
+    /// The latest turn ended, but messages are still queued behind it.
+    SendQueued,
+}
+
+pub(super) const CONTINUE_PROMPT: &str = "Continue where you left off.";
+
+pub(super) fn session_resume_action(session: &AgentSession) -> Option<SessionResumeAction> {
+    if session.is_busy() {
+        return None;
+    }
+    let cut_off = session
+        .turns
+        .last()
+        .is_some_and(|turn| matches!(turn.status, TurnStatus::Interrupted | TurnStatus::Failed));
+    if cut_off {
+        Some(SessionResumeAction::Continue)
+    } else {
+        (!session.queued_messages.is_empty()).then_some(SessionResumeAction::SendQueued)
+    }
+}
+
 impl Waku {
     // ── Permission ─────────────────────────────────────────────────────────
 
@@ -2732,7 +2758,11 @@ impl Waku {
         // reads as unavailable and the submission path refuses too, so
         // `enter` cannot slip past a disabled control.
         let no_providers = self.model_picker_has_no_providers();
-        let can_send = has_draft && !no_providers;
+        let can_queue = has_draft && !no_providers;
+        let resume = session
+            .filter(|_| !has_draft && !no_providers)
+            .and_then(session_resume_action);
+        let can_send = can_queue || resume.is_some();
         let (autocomplete, autocomplete_actionable) =
             match self.render_composer_autocomplete(window, cx) {
                 Some((element, actionable)) => (Some(element), actionable),
@@ -2878,7 +2908,7 @@ impl Waku {
                                             this.cancel_turn(cx);
                                         })),
                                 )
-                                .when(can_send, |element| {
+                                .when(can_queue, |element| {
                                     element.child(
                                         div()
                                             .id("queue-follow-up")
@@ -2945,8 +2975,24 @@ impl Waku {
                                 .when(no_providers, |element| {
                                     element.tooltip(Tooltip::text(tr!("composer.no_providers")))
                                 })
+                                .when_some(resume, |element, action| {
+                                    element.tooltip(Tooltip::text(match action {
+                                        SessionResumeAction::Continue => {
+                                            tr!("composer.continue_agent")
+                                        }
+                                        SessionResumeAction::SendQueued => {
+                                            tr!("composer.send_next_queued")
+                                        }
+                                    }))
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let prompt = this.composer.read(cx).content(cx).to_owned();
+                                    if prompt.trim().is_empty()
+                                        && this.composer_attachments.is_empty()
+                                    {
+                                        this.resume_selected_session(cx);
+                                        return;
+                                    }
                                     if let Some(submission) =
                                         this.submission_with_attachments(&prompt, cx)
                                     {

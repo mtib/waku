@@ -1,6 +1,6 @@
 use super::composer::{
-    ComposerSubmitAction, composer_submit_action, dropped_file_mention, merged_submission,
-    next_picker_highlight, visible_branch_entries,
+    ComposerSubmitAction, SessionResumeAction, composer_submit_action, dropped_file_mention,
+    merged_submission, next_picker_highlight, session_resume_action, visible_branch_entries,
 };
 use super::runtime::{merge_remote_session_catalog, session_has_active_provider_turn};
 use super::settings::visible_settings_pages;
@@ -25,8 +25,9 @@ use super::{
 use crate::git_branch::BranchEntry;
 use crate::model::{
     ActivityItem, ActivityKind, AgentSession, Checkpoint, CheckpointFile, CheckpointStatus,
-    DriverEvent, Message, MessageRole, ProviderKind, ReasoningBlock, RuntimeEventCursor,
-    SessionStatus, TranscriptBlock, TurnStatus, UserInputOption, UserInputQuestion,
+    DriverEvent, Message, MessageRole, ProviderKind, QueuedMessage, ReasoningBlock,
+    RuntimeEventCursor, SessionStatus, TranscriptBlock, TurnStatus, UserInputOption,
+    UserInputQuestion,
 };
 
 #[test]
@@ -930,6 +931,37 @@ fn turn_blocks_keep_their_message_boundaries() {
 fn blocks_follow_the_latest_message_without_a_reply() {
     let rows = transcript_row_kinds(2, &[2]);
     assert_eq!(rows, vec![Message(0), Message(1), TurnBlock(0)]);
+}
+
+#[test]
+fn an_empty_send_resumes_only_sessions_with_work_left() {
+    let mut session = AgentSession::new(Uuid::new_v4(), ProviderKind::Claude);
+    assert_eq!(session_resume_action(&session), None);
+
+    session.begin_turn("Build it");
+    session.status = SessionStatus::Working;
+    let queued = QueuedMessage::new("Then test it");
+    session.queued_messages.push(queued);
+    assert_eq!(session_resume_action(&session), None, "still running");
+
+    // A restart settles the running turn as interrupted. The queued message
+    // was waiting for that turn, so the turn goes first.
+    session.status = SessionStatus::Idle;
+    session.finish_active_turn(TurnStatus::Interrupted);
+    assert_eq!(
+        session_resume_action(&session),
+        Some(SessionResumeAction::Continue)
+    );
+
+    session.begin_turn("Continue");
+    session.finish_active_turn(TurnStatus::Completed);
+    assert_eq!(
+        session_resume_action(&session),
+        Some(SessionResumeAction::SendQueued)
+    );
+
+    session.queued_messages.clear();
+    assert_eq!(session_resume_action(&session), None);
 }
 
 #[test]

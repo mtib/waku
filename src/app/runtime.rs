@@ -1,3 +1,4 @@
+use super::composer::{CONTINUE_PROMPT, SessionResumeAction, session_resume_action};
 use super::*;
 
 fn workspace_ack(
@@ -2087,7 +2088,7 @@ impl Waku {
                 ComposerEvent::SubmitSteer(prompt) => {
                     this.submit_message_edit_prompt(prompt.clone(), cx)
                 }
-                ComposerEvent::SteerQueued => {}
+                ComposerEvent::SteerQueued | ComposerEvent::SubmitEmpty => {}
                 ComposerEvent::Edited => cx.notify(),
                 ComposerEvent::Focus => {}
                 ComposerEvent::BackspaceOnEmpty => {}
@@ -3211,6 +3212,31 @@ impl Waku {
             return;
         };
         self.steer_queued_message(session_id, message_id, cx);
+    }
+
+    /// Send with an empty composer: pick up what a restart or a stop left
+    /// unfinished. A cut-off turn goes first, because queued messages were
+    /// waiting for it; they follow once it settles, as they would have.
+    pub(super) fn resume_selected_session(&mut self, cx: &mut Context<Self>) {
+        // Staged attachments are a draft, and without a provider there is
+        // nothing to resume with.
+        if !self.composer_attachments.is_empty() || self.model_picker_has_no_providers() {
+            return;
+        }
+        let Some((session_id, action)) = self
+            .selected_session()
+            .and_then(|session| Some((session.id, session_resume_action(session)?)))
+        else {
+            return;
+        };
+        match action {
+            SessionResumeAction::Continue => self.submit_submission_to(
+                session_id,
+                ComposerSubmission::plain(CONTINUE_PROMPT.to_owned()),
+                cx,
+            ),
+            SessionResumeAction::SendQueued => self.drain_queued_message(session_id, cx),
+        }
     }
 
     /// Start the next queued follow-up as a fresh turn. Only called once a

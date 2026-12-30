@@ -2457,6 +2457,7 @@ impl Waku {
                             this.steer_composer_submission(submission, cx);
                         }
                     }
+                    ComposerEvent::SubmitEmpty => this.resume_selected_session(cx),
                     ComposerEvent::SteerQueued => {
                         // Staged attachments make this a real draft even when
                         // the text field is empty. Preserve the shortcut's
