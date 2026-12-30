@@ -1472,7 +1472,9 @@ fn render_block(block: &Block, ctx: &Ctx) -> AnyElement {
 }
 
 fn render_list(ordered_start: Option<u64>, items: &[ListItem], ctx: &Ctx) -> AnyElement {
-    let marker_width = if ordered_start.is_some() { 22.0 } else { 14.0 };
+    let marker_width = ordered_start.map_or(14.0, |start| {
+        ordered_marker_width(start, items.len(), ctx.metrics.text_size)
+    });
     let rendered = items
         .iter()
         .enumerate()
@@ -1527,12 +1529,28 @@ fn render_list(ordered_start: Option<u64>, items: &[ListItem], ctx: &Ctx) -> Any
         .into_any_element()
 }
 
+/// Column width that fits the widest number of an ordered list on one line, so
+/// every item's text starts at the same edge.
+fn ordered_marker_width(start: u64, count: usize, text_size: f32) -> f32 {
+    /// JetBrains Mono's advance, in ems.
+    const GLYPH_ADVANCE: f32 = 0.6;
+    const GAP: f32 = 5.0;
+    const MIN_WIDTH: f32 = 22.0;
+
+    let last = start.saturating_add(count.saturating_sub(1) as u64);
+    let glyphs = last.checked_ilog10().unwrap_or(0) + 2; // digits and the dot
+    (glyphs as f32 * GLYPH_ADVANCE * text_size + GAP)
+        .ceil()
+        .max(MIN_WIDTH)
+}
+
 /// A list marker. Markers are not selectable: they are generated ornament, not
 /// content the user typed, so they stay out of the selection registry.
 fn marker_text(label: String, width: f32, ctx: &Ctx) -> AnyElement {
     div()
         .w(px(width))
         .flex_none()
+        .whitespace_nowrap()
         .text_size(px(ctx.metrics.text_size))
         .line_height(px(ctx.metrics.line_height))
         .text_color(ctx.palette.tertiary)
@@ -2341,6 +2359,18 @@ mod tests {
         });
         assert!(!bold, "a settled response must not invent a closer");
         assert_eq!(view.blocks().count(), 2);
+    }
+
+    #[test]
+    fn ordered_markers_fit_their_widest_number() {
+        assert_eq!(ordered_marker_width(1, 9, 14.0), 22.0);
+        assert_eq!(ordered_marker_width(0, 0, 14.0), 22.0);
+        for (start, count, text_size, glyphs) in
+            [(1, 10, 14.0, 3.0), (98, 3, 14.0, 4.0), (1, 23, 20.0, 3.0)]
+        {
+            let width = ordered_marker_width(start, count, text_size);
+            assert!(width >= glyphs * 0.6 * text_size + 5.0);
+        }
     }
 
     #[test]

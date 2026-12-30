@@ -39,6 +39,9 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
   a busy session queues them, but slash commands Waku handles itself (`/goal`, `/resume`, `/fast`) and attachments only
   work in the main window. Escape, Ctrl+W and Ctrl+Q only hide it. Without a running Waku the command starts it. Needs
   Hyprland to hide itself and to focus the main window (`src/console.rs`, `src/app/console.rs`).
+- **Numbered lists:** the number column fits its widest number, so "10." no longer breaks across two lines.
+- **Messages while waiting on background tasks:** Enter queues them behind earlier ones, as during any other turn
+  (upstream sends them at once). Ctrl+Enter or a queued message's Steer button still sends right away.
 - **Updater off:** installing removes the self-update marker, since an update would replace the patched build.
 
 ## Build and install
