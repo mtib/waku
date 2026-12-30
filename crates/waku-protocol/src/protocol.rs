@@ -21,6 +21,17 @@ use crate::workspace::{WorkspaceOperation, WorkspaceResult};
 
 pub const PROTOCOL_VERSION: u32 = 7;
 pub const MAX_WIRE_MESSAGE_BYTES: usize = 48 * 1024 * 1024;
+
+/// Why a message over [`MAX_WIRE_MESSAGE_BYTES`] was not sent. Receivers close
+/// the connection on one, so both sides check before sending.
+pub fn oversized_message(bytes: usize) -> String {
+    const MIB: usize = 1024 * 1024;
+    format!(
+        "message of {} MiB is over the {} MiB limit between Waku and its daemon",
+        bytes.div_ceil(MIB),
+        MAX_WIRE_MESSAGE_BYTES / MIB
+    )
+}
 pub const DAEMON_TOKEN_ENV: &str = "WAKU_DAEMON_TOKEN";
 pub const DAEMON_ADDRESS_ENV: &str = "WAKU_DAEMON_ADDRESS";
 pub const APP_EXECUTABLE_ENV: &str = "WAKU_APP_EXECUTABLE";

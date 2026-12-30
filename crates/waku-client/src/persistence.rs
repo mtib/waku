@@ -14,7 +14,10 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Command, DaemonExposureSettings, DaemonSettings, DaemonSupervisor, ResponsePayload};
+use crate::{
+    Command, DaemonClient, DaemonExposureSettings, DaemonSettings, DaemonSupervisor,
+    ResponsePayload,
+};
 use waku_protocol::computer_use::ComputerAppGrant;
 use waku_protocol::i18n::AppLanguage;
 use waku_protocol::identity::DATA_DIRECTORY_NAME;
@@ -823,6 +826,10 @@ pub struct StateStore {
     /// after a transient RPC failure must never turn the next ordinary save
     /// into a destructive replacement of the daemon database.
     task_state_loaded: AtomicBool,
+    /// The connection and sessions of the latest save. Saves are not
+    /// acknowledged, so one that was in flight when its connection closed is
+    /// repeated by the next save.
+    last_save: Mutex<Option<(DaemonClient, HashSet<Uuid>)>>,
 }
 
 impl StateStore {
@@ -851,6 +858,7 @@ impl StateStore {
             daemon,
             remote_default_cwd: Mutex::new(None),
             task_state_loaded: AtomicBool::new(false),
+            last_save: Mutex::new(None),
         }
     }
 
@@ -1023,6 +1031,21 @@ impl StateStore {
                 "task state was not loaded; refusing to overwrite daemon data",
             ));
         }
+        let client = self.daemon.client();
+        let unsent = client.take_unsent_notification();
+        if let Some((saved_through, ids)) = self.last_save.lock().take()
+            && (unsent.is_some() || saved_through.is_disconnected())
+        {
+            // A session that is only a list entry again has no transcript to
+            // repeat; saving it would replace the stored one.
+            let loaded = state
+                .sessions
+                .iter()
+                .filter(|session| session.detail_loaded && ids.contains(&session.id))
+                .map(|session| session.id)
+                .collect::<Vec<_>>();
+            state.dirty_sessions.extend(loaded);
+        }
         let dirty_ids = state.dirty_sessions.clone();
         let sessions = state
             .sessions
@@ -1031,8 +1054,7 @@ impl StateStore {
             .cloned()
             .collect();
         let live_session_ids = state.sessions.iter().map(|session| session.id).collect();
-        self.daemon
-            .client()
+        client
             .notify(
                 Uuid::nil(),
                 Uuid::nil(),
@@ -1043,8 +1065,8 @@ impl StateStore {
                 },
             )
             .map_err(to_io_error)?;
-        state.dirty_sessions.clear();
-        Ok(())
+        *self.last_save.lock() = Some((client, std::mem::take(&mut state.dirty_sessions)));
+        unsent.map_or(Ok(()), |error| Err(io::Error::other(error)))
     }
 
     pub fn remove_session(&self, session_id: Uuid) -> io::Result<()> {
@@ -1135,6 +1157,55 @@ fn restore_task_state_skeletons(sessions: &mut [AgentSession]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_lost_with_its_connection_is_repeated() {
+        let directory = std::env::temp_dir().join(format!("waku-client-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (first, socket) = crate::client::test_daemon::connect(&listener, &address);
+        let daemon = DaemonSupervisor::for_test(first.clone(), &address);
+        let updates = daemon.subscribe_clients();
+        updates.recv().unwrap();
+        let store = StateStore {
+            path: directory.join("app.db"),
+            app_state_path: directory.join("state.json"),
+            app_settings_path: directory.join("app.json"),
+            legacy_settings_paths: Vec::new(),
+            daemon,
+            remote_default_cwd: Mutex::new(None),
+            task_state_loaded: AtomicBool::new(true),
+            last_save: Mutex::new(None),
+        };
+        let mut state = PersistedState::fresh(PathBuf::from("/tmp/project"));
+        let session_id = state.sessions[0].id;
+        state.mark_session_dirty(session_id);
+        store.save(&mut state).unwrap();
+        assert!(state.dirty_sessions.is_empty());
+
+        drop(socket);
+        let mut socket = crate::client::test_daemon::accept(&listener);
+        updates
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        store.save(&mut state).unwrap();
+        let sessions = loop {
+            if let waku_protocol::ClientMessage::Request(request) =
+                crate::client::test_daemon::read(&mut socket)
+                && let Command::SaveTaskState { sessions, .. } = request.command
+            {
+                break sessions;
+            }
+        };
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, session_id);
+
+        // The connection held this time, so there is nothing to repeat.
+        store.save(&mut state).unwrap();
+        assert!(state.dirty_sessions.is_empty());
+        std::fs::remove_dir_all(directory).ok();
+    }
 
     #[test]
     fn math_rendering_defaults_on_and_persists_as_an_app_preference() {

@@ -36,6 +36,9 @@ struct ClientInner {
     task_state_subscribers: Mutex<Vec<Sender<u64>>>,
     last_sequences: Mutex<HashMap<(Uuid, Uuid), LastSequence>>,
     disconnected: AtomicBool,
+    /// Why the latest notification was not sent. Notifications have no
+    /// response to carry an error, so the next save collects it.
+    unsent_notification: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +115,7 @@ impl DaemonClient {
             task_state_subscribers: Mutex::new(Vec::new()),
             last_sequences: Mutex::new(last_sequences),
             disconnected: AtomicBool::new(false),
+            unsent_notification: Mutex::new(None),
         });
         let thread_inner = inner.clone();
         std::thread::Builder::new()
@@ -148,6 +152,11 @@ impl DaemonClient {
 
     pub fn is_disconnected(&self) -> bool {
         self.inner.disconnected.load(Ordering::Acquire)
+    }
+
+    /// Takes the reason an earlier notification was too large to send.
+    pub fn take_unsent_notification(&self) -> Option<String> {
+        self.inner.unsent_notification.lock().take()
     }
 
     pub fn unsubscribe(&self, session_id: Uuid, runtime_id: Uuid) {
@@ -261,7 +270,7 @@ fn run_client(
         while let Ok(message) = outgoing.try_recv() {
             match message {
                 Outgoing::Message(message) => {
-                    if write_json(&mut socket, &message).is_err() {
+                    if send_message(&mut socket, &message, &inner).is_err() {
                         break 'connection;
                     }
                 }
@@ -395,6 +404,30 @@ fn retryable_error(error: &(dyn std::error::Error + 'static)) -> bool {
     error.source().is_some_and(retryable_error)
 }
 
+/// Sends one message, unless it is over the wire limit. The daemon would close
+/// the connection on it, so only the request it belongs to fails.
+fn send_message<S: io::Read + io::Write>(
+    socket: &mut WebSocket<S>,
+    message: &ClientMessage,
+    inner: &ClientInner,
+) -> anyhow::Result<()> {
+    let payload = serde_json::to_string(message)?;
+    if payload.len() <= MAX_WIRE_MESSAGE_BYTES {
+        socket.send(Message::Text(payload.into()))?;
+        return Ok(());
+    }
+    let error = waku_protocol::oversized_message(payload.len());
+    eprintln!("Waku did not send a message to its daemon: {error}");
+    if let ClientMessage::Request(request) = message {
+        if let Some(pending) = inner.pending.lock().remove(&request.request_id) {
+            let _ = pending.send(Err(RpcError { message: error }));
+        } else {
+            *inner.unsent_notification.lock() = Some(error);
+        }
+    }
+    Ok(())
+}
+
 fn write_json<S: io::Read + io::Write, T: serde::Serialize>(
     socket: &mut WebSocket<S>,
     value: &T,
@@ -413,6 +446,48 @@ fn read_server_message(
             Message::Ping(_) => socket.flush()?,
             Message::Close(_) => bail!("Waku daemon closed during handshake"),
             _ => {}
+        }
+    }
+}
+
+/// The daemon's end of a connection, driven by hand.
+#[cfg(test)]
+pub(crate) mod test_daemon {
+    use std::net::{TcpListener, TcpStream};
+
+    use super::*;
+
+    pub(crate) fn accept(listener: &TcpListener) -> WebSocket<TcpStream> {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        assert!(matches!(read(&mut socket), ClientMessage::Hello { .. }));
+        write_json(
+            &mut socket,
+            &ServerMessage::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                daemon_version: "test".into(),
+            },
+        )
+        .unwrap();
+        socket
+    }
+
+    pub(crate) fn connect(
+        listener: &TcpListener,
+        address: &str,
+    ) -> (DaemonClient, WebSocket<TcpStream>) {
+        std::thread::scope(|scope| {
+            let client = scope.spawn(|| DaemonClient::connect(address, "secret".into()).unwrap());
+            let socket = accept(listener);
+            (client.join().unwrap(), socket)
+        })
+    }
+
+    pub(crate) fn read(socket: &mut WebSocket<TcpStream>) -> ClientMessage {
+        loop {
+            if let Message::Text(text) = socket.read().unwrap() {
+                return serde_json::from_str(text.as_ref()).unwrap();
+            }
         }
     }
 }

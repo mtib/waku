@@ -690,7 +690,7 @@ fn handle_connection(
             break;
         }
         while let Ok(message) = outgoing_rx.try_recv() {
-            if write_json(&mut socket, &message).is_err() {
+            if write_server_message(&mut socket, &message).is_err() {
                 break 'connection;
             }
         }
@@ -1059,6 +1059,34 @@ fn read_client_message(socket: &mut WebSocket<TcpStream>) -> anyhow::Result<Clie
             _ => {}
         }
     }
+}
+
+/// Writes a message the client can accept. The client closes the connection on
+/// a message over the wire limit, so an oversized response becomes an error
+/// for its request and anything else is dropped.
+fn write_server_message<S: io::Read + io::Write>(
+    socket: &mut WebSocket<S>,
+    message: &ServerMessage,
+) -> anyhow::Result<()> {
+    let payload = serde_json::to_string(message)?;
+    if payload.len() <= MAX_WIRE_MESSAGE_BYTES {
+        socket.send(Message::Text(payload.into()))?;
+        return Ok(());
+    }
+    let error = waku_protocol::oversized_message(payload.len());
+    eprintln!("waku-daemon did not send a message: {error}");
+    if let ServerMessage::Response { request_id, .. } = message {
+        write_json(
+            socket,
+            &ServerMessage::Response {
+                request_id: *request_id,
+                outcome: ResponseOutcome::Error {
+                    error: RpcError { message: error },
+                },
+            },
+        )?;
+    }
+    Ok(())
 }
 
 fn write_json<S: io::Read + io::Write, T: serde::Serialize>(
@@ -1546,6 +1574,65 @@ mod tests {
         );
 
         source.shutdown();
+        server.join().unwrap();
+    }
+
+    /// Answers a load with more than one wire message can carry.
+    struct OversizedBackend;
+
+    impl Backend for OversizedBackend {
+        fn handle(&self, request: Request, _: EventSink) -> anyhow::Result<ResponsePayload> {
+            match request.command {
+                Command::LoadTaskState => Ok(ResponsePayload::TaskState {
+                    projects: Vec::new(),
+                    sessions: Vec::new(),
+                    default_cwd: PathBuf::from("x".repeat(MAX_WIRE_MESSAGE_BYTES)),
+                    projectless_root: None,
+                }),
+                _ => Ok(ResponsePayload::Ack),
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_messages_fail_without_closing_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = shutdown.clone();
+        let server = std::thread::spawn(move || {
+            serve(
+                listener,
+                "secret".into(),
+                Arc::new(OversizedBackend),
+                server_shutdown,
+                ServerOptions::default(),
+            )
+            .unwrap()
+        });
+        let client = DaemonClient::connect(&address.to_string(), "secret".into()).unwrap();
+        let oversized = || Command::StoreBlob {
+            mime_type: "x".repeat(MAX_WIRE_MESSAGE_BYTES),
+            bytes: Vec::new(),
+        };
+        let request = |command| client.request(Uuid::nil(), Uuid::nil(), command);
+
+        let error = request(oversized()).unwrap_err().to_string();
+        assert!(error.contains("over the 48 MiB limit"), "{error}");
+        let error = request(Command::LoadTaskState).unwrap_err().to_string();
+        assert!(error.contains("over the 48 MiB limit"), "{error}");
+        client
+            .notify(Uuid::nil(), Uuid::nil(), oversized())
+            .unwrap();
+        assert!(matches!(
+            request(Command::GetSettings).unwrap(),
+            ResponsePayload::Ack
+        ));
+        let error = client.take_unsent_notification().unwrap();
+        assert!(error.contains("over the 48 MiB limit"), "{error}");
+        assert!(!client.is_disconnected());
+
+        shutdown.store(true, Ordering::Release);
         server.join().unwrap();
     }
 

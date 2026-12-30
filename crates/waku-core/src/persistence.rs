@@ -640,16 +640,22 @@ fn externalize_blobs<'a>(
     for session in sessions {
         for block in &mut session.transcript_blocks {
             for activity in &mut block.activities {
-                for image in &mut activity.image_urls {
-                    if crate::blob_store::is_blob_reference(image) {
-                        continue;
-                    }
-                    let stored = blobs.store_data_url(image);
-                    if stored.len() < image.len() {
-                        *image = stored;
-                    }
-                }
+                externalize_images(&mut activity.image_urls, blobs);
             }
+        }
+    }
+}
+
+/// Swaps inline `data:` images for blob references. An image that cannot be
+/// stored, or is too small to be worth a file, stays inline.
+pub(crate) fn externalize_images(images: &mut [String], blobs: &BlobStore) {
+    for image in images {
+        if crate::blob_store::is_blob_reference(image) {
+            continue;
+        }
+        let stored = blobs.store_data_url(image);
+        if stored.len() < image.len() {
+            *image = stored;
         }
     }
 }

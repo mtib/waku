@@ -802,10 +802,12 @@ impl Backend for WakuBackend {
                 let (event_sender, event_receiver) = driver::event_channel(wake);
                 let handle = driver::start_local(provider, options, event_sender)?;
                 let supports_steer = handle.supports_steer();
+                let blobs = self.task_store.blobs();
                 std::thread::Builder::new()
                     .name(format!("waku-daemon-events-{session_id}"))
                     .spawn(move || {
                         while let Ok(event) = event_receiver.recv() {
+                            let event = externalize_event_images(event, &blobs);
                             let wire = event_to_wire(event).unwrap_or_else(|error| {
                                 WireDriverEvent::new(
                                     "error",
@@ -1863,6 +1865,20 @@ pub fn encode_enum<T: Serialize>(value: T) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow!("protocol enum did not serialize as a string"))
 }
 
+/// Stores an activity's images before the event reaches clients or the replay
+/// journal. Clients keep what they receive and send whole sessions back on
+/// every save, so inline images would add up until a save no longer fits in
+/// one wire message.
+fn externalize_event_images(
+    mut event: DriverEvent,
+    blobs: &crate::blob_store::BlobStore,
+) -> DriverEvent {
+    if let DriverEvent::RichActivity(activity) = &mut event {
+        crate::persistence::externalize_images(&mut activity.image_urls, blobs);
+    }
+    event
+}
+
 fn event_to_wire(event: DriverEvent) -> anyhow::Result<WireDriverEvent> {
     let (kind, payload) = match event {
         DriverEvent::RuntimeEventCursorAdvanced(_) => {
@@ -2152,6 +2168,41 @@ struct TurnFinishedWire {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_images_leave_the_daemon_as_references() {
+        use base64::Engine as _;
+
+        let root = std::env::temp_dir().join(format!("waku-event-images-{}", Uuid::new_v4()));
+        let blobs = crate::blob_store::BlobStore::new(root.clone());
+        let bytes = vec![7u8; 32 * 1024];
+        let data_url = |bytes: &[u8]| {
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            )
+        };
+        let tiny = data_url(&[1, 2, 3]);
+        let activity = crate::model::ActivityItem::new(
+            None,
+            crate::model::ActivityKind::Tool,
+            "Screenshot",
+            None,
+            true,
+        )
+        .with_image_urls(vec![data_url(&bytes), tiny.clone()]);
+
+        let event = externalize_event_images(DriverEvent::RichActivity(activity), &blobs);
+        let wire = event_to_wire(event).unwrap();
+        assert!(serde_json::to_string(&wire).unwrap().len() < 4096);
+        let DriverEvent::RichActivity(activity) = event_from_wire(wire).unwrap() else {
+            panic!("the event changed variants during its wire round trip");
+        };
+        let path = blobs.path_for(&activity.image_urls[0]).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        assert_eq!(activity.image_urls[1], tiny);
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn stale_runtime_projection_keeps_newer_transcript_cursor() {

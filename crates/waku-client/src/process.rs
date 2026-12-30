@@ -128,6 +128,8 @@ pub fn parse_allowed_origins(text: &str) -> anyhow::Result<Vec<String>> {
 
 pub struct DaemonProcess {
     client: DaemonClient,
+    address: String,
+    token: String,
     child: Child,
 }
 
@@ -224,7 +226,7 @@ impl DaemonProcess {
                 return Err(error);
             }
         };
-        let client = match DaemonClient::connect(&client_address, token) {
+        let client = match DaemonClient::connect(&client_address, token.clone()) {
             Ok(client) => client,
             Err(error) => {
                 let _ = child.kill();
@@ -232,7 +234,12 @@ impl DaemonProcess {
                 return Err(error);
             }
         };
-        Ok(Self { client, child })
+        Ok(Self {
+            client,
+            address: client_address,
+            token,
+            child,
+        })
     }
 
     pub fn client(&self) -> DaemonClient {
@@ -325,6 +332,34 @@ impl DaemonTarget {
             Self::Local(process) => process.client(),
             Self::Restarting(client) => client.clone(),
             Self::Remote { client, .. } => client.clone(),
+        }
+    }
+
+    /// The closed client and endpoint of a daemon that should still be
+    /// running. A local daemon outlives its socket like a remote one does, and
+    /// it owns the agents, so it is reconnected to rather than replaced.
+    fn lost_connection(&mut self) -> Option<(DaemonClient, String, String)> {
+        let (client, address, token) = match self {
+            Self::Local(process) => {
+                if !process.client.is_disconnected() || process.has_exited() {
+                    return None;
+                }
+                (&process.client, &process.address, &process.token)
+            }
+            Self::Remote {
+                client,
+                address,
+                token,
+            } if client.is_disconnected() => (&*client, &*address, &*token),
+            Self::Restarting(_) | Self::Remote { .. } => return None,
+        };
+        Some((client.clone(), address.clone(), token.clone()))
+    }
+
+    fn set_client(&mut self, replacement: DaemonClient) {
+        match self {
+            Self::Local(process) => process.client = replacement,
+            Self::Restarting(client) | Self::Remote { client, .. } => *client = replacement,
         }
     }
 }
@@ -495,6 +530,26 @@ impl DaemonSupervisor {
     }
 }
 
+#[cfg(test)]
+impl DaemonSupervisor {
+    pub(crate) fn for_test(client: DaemonClient, address: &str) -> Self {
+        let supervisor = Self::from_target(
+            DaemonTarget::Remote {
+                client,
+                address: address.to_owned(),
+                token: "secret".into(),
+            },
+            None,
+            None,
+            DaemonSettings::default(),
+        )
+        .unwrap();
+        let weak_inner = Arc::downgrade(&supervisor.inner);
+        std::thread::spawn(move || monitor_daemon(weak_inner, None, false));
+        supervisor
+    }
+}
+
 impl Drop for DaemonSupervisor {
     fn drop(&mut self) {
         if Arc::strong_count(&self.inner) == 1 {
@@ -516,42 +571,23 @@ fn monitor_daemon(
         if !inner.running.load(Ordering::Acquire) {
             return;
         }
-        let remote_reconnect = {
-            let target = inner.target.lock();
-            match &*target {
-                DaemonTarget::Remote {
-                    client,
-                    address,
-                    token,
-                } if client.is_disconnected() => Some((
-                    client.clone(),
-                    address.clone(),
-                    token.clone(),
-                    client.last_sequences(),
-                )),
-                _ => None,
-            }
-        };
-        if let Some((disconnected, address, token, resume_from)) = remote_reconnect {
+        let lost = inner.target.lock().lost_connection();
+        if let Some((disconnected, address, token)) = lost {
             let _restart = inner.restart.lock();
-            let still_current = matches!(
-                &*inner.target.lock(),
-                DaemonTarget::Remote { client, .. }
-                    if client.same_connection(&disconnected) && client.is_disconnected()
-            );
+            let still_current = inner
+                .target
+                .lock()
+                .lost_connection()
+                .is_some_and(|(client, ..)| client.same_connection(&disconnected));
             if !still_current {
                 continue;
             }
             let Ok(replacement) =
-                DaemonClient::connect_with_resume(&address, token.clone(), resume_from)
+                DaemonClient::connect_with_resume(&address, token, disconnected.last_sequences())
             else {
                 continue;
             };
-            *inner.target.lock() = DaemonTarget::Remote {
-                client: replacement.clone(),
-                address,
-                token,
-            };
+            inner.target.lock().set_client(replacement.clone());
             inner
                 .client_updates
                 .lock()
@@ -689,6 +725,62 @@ fn persist_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_running_local_daemon_is_reconnected_to_not_replaced() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (client, socket) = crate::client::test_daemon::connect(&listener, &address);
+        let child = ProcessCommand::new("sleep").arg("60").spawn().unwrap();
+        let pid = child.id();
+        let supervisor = DaemonSupervisor::from_target(
+            DaemonTarget::Local(DaemonProcess {
+                client: client.clone(),
+                address,
+                token: "secret".into(),
+                child,
+            }),
+            Some("/nonexistent/waku-daemon".into()),
+            Some(DaemonExposureSettings::default()),
+            DaemonSettings::default(),
+        )
+        .unwrap();
+        let updates = supervisor.subscribe_clients();
+        assert!(updates.recv().unwrap().same_connection(&client));
+        let weak_inner = Arc::downgrade(&supervisor.inner);
+        std::thread::spawn(move || monitor_daemon(weak_inner, None, false));
+
+        drop(socket);
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut pending = [libc::pollfd {
+                fd: std::os::fd::AsRawFd::as_raw_fd(&listener),
+                events: libc::POLLIN,
+                revents: 0,
+            }];
+            // SAFETY: one valid pollfd that outlives the call.
+            if unsafe { libc::poll(pending.as_mut_ptr(), 1, 100) } > 0 {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the supervisor never reconnected"
+        );
+        listener.set_nonblocking(false).unwrap();
+        let _socket = crate::client::test_daemon::accept(&listener);
+
+        let replacement = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!replacement.same_connection(&client));
+        assert!(supervisor.client().same_connection(&replacement));
+        let DaemonTarget::Local(process) = &mut *supervisor.inner.target.lock() else {
+            panic!("the local daemon was replaced");
+        };
+        assert_eq!(process.child.id(), pid);
+        assert!(!process.has_exited());
+    }
 
     #[test]
     fn browser_origins_are_exact_and_deduplicated() {
