@@ -249,14 +249,28 @@ fn sidebar_session_timestamp(session: &AgentSession) -> u64 {
     session.last_reply_at.unwrap_or(session.created_at)
 }
 
+/// Sessions with a turn in progress come first, whatever the ordering.
 fn sort_sidebar_sessions(sessions: &mut Vec<&AgentSession>, ordering: SidebarOrdering) {
     match ordering {
-        SidebarOrdering::Newest => {
-            sessions.sort_by_key(|session| std::cmp::Reverse(sidebar_session_timestamp(session)))
-        }
+        SidebarOrdering::Newest => sessions.sort_by_key(|session| {
+            (
+                !session.is_busy(),
+                std::cmp::Reverse(sidebar_session_timestamp(session)),
+            )
+        }),
         SidebarOrdering::Oldest => {
-            sessions.sort_by_key(|session| sidebar_session_timestamp(session))
+            sessions.sort_by_key(|session| (!session.is_busy(), sidebar_session_timestamp(session)))
         }
+    }
+}
+
+/// Where a session falls in time. One that is still working counts as current,
+/// so a turn that runs past midnight stays under today.
+fn sidebar_session_recency(session: &AgentSession, now: u64) -> u64 {
+    if session.is_busy() {
+        now
+    } else {
+        sidebar_session_timestamp(session)
     }
 }
 
@@ -1241,6 +1255,7 @@ impl Waku {
             fingerprint = mix_uuid(fingerprint, session.id);
             fingerprint = mix_uuid(fingerprint, session.project_id);
             fingerprint = mix(fingerprint, sidebar_session_timestamp(session));
+            fingerprint = mix(fingerprint, u64::from(session.is_busy()));
             if self.state.sidebar_grouping == SidebarGrouping::Project {
                 fingerprint = mix(
                     fingerprint,
@@ -1302,7 +1317,7 @@ impl Waku {
                 let mut grouped_sessions: [Vec<Uuid>; 6] = std::array::from_fn(|_| Vec::new());
                 for session in sorted_sessions {
                     grouped_sessions
-                        [session_date_group(sidebar_session_timestamp(session), today).index()]
+                        [session_date_group(sidebar_session_recency(session, now), today).index()]
                     .push(session.id);
                 }
                 let mut groups = SessionDateGroup::ALL;
@@ -1324,7 +1339,7 @@ impl Waku {
                 let recent_cutoff = now.saturating_sub(SIDEBAR_PROJECT_RECENT_WINDOW_SECONDS);
                 let session_timestamps = sorted_sessions
                     .iter()
-                    .map(|session| (session.id, sidebar_session_timestamp(session)))
+                    .map(|session| (session.id, sidebar_session_recency(session, now)))
                     .collect::<HashMap<_, _>>();
                 let projectless_root = crate::projectless::workspace_root();
                 let projectless_project_ids = self
@@ -2597,6 +2612,32 @@ mod tests {
 
         sort_sidebar_sessions(&mut sessions, SidebarOrdering::Oldest);
         assert_eq!(sessions[0].id, renamed_old_session.id);
+    }
+
+    #[test]
+    fn working_sessions_come_before_settled_ones() {
+        let session = |replied: u64, status: SessionStatus| {
+            let mut session = AgentSession::new(Uuid::new_v4(), ProviderKind::Claude);
+            session.last_reply_at = Some(replied);
+            session.status = status;
+            session
+        };
+        let done = session(400, SessionStatus::Idle);
+        let failed = session(300, SessionStatus::Failed);
+        let working = session(200, SessionStatus::Working);
+        let parked = session(100, SessionStatus::Background);
+        let order = |ordering| {
+            let mut sessions = vec![&done, &parked, &failed, &working];
+            sort_sidebar_sessions(&mut sessions, ordering);
+            sessions
+                .iter()
+                .map(|session| session.last_reply_at.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(SidebarOrdering::Newest), [200, 100, 400, 300]);
+        assert_eq!(order(SidebarOrdering::Oldest), [100, 200, 300, 400]);
+        assert_eq!(sidebar_session_recency(&parked, 900), 900);
+        assert_eq!(sidebar_session_recency(&done, 900), 400);
     }
 
     #[test]

@@ -58,6 +58,8 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
   reference. Upstream sends every picture back inline on each save, until the save passes the 48 MiB message limit and
   the app loses its daemon for good ("Could not save local state"). A lost connection to a running daemon is now
   restored without touching its agents, and a message over the limit fails with an error instead.
+- **Working sessions first:** in the sidebar, sessions with a turn in progress (working, waiting for you or for background
+  tasks) are listed above the settled ones, and stay under today however long the turn runs.
 - **Artifacts:** a right-panel surface with the pictures, logs and other files the agent read in the session, newest
   first, with a filter per type. Pictures (including screenshots a tool returned) open as the agent saw them, even if the
   file changed since. Agents read most text through the shell, so those files are worked out from the commands (`cat`,
