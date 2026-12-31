@@ -1975,6 +1975,9 @@ pub enum DriverEvent {
     /// (Codex's `account/rateLimits/updated`). Same shape the OAuth fetcher
     /// produces for Claude, so the panel renders both identically.
     PlanUsageUpdated(crate::usage::PlanUsage),
+    /// The running turn is about to end because the account's subscription
+    /// window is used up. Precedes its `TurnFinished`.
+    UsageLimited(crate::usage::UsageLimit),
     /// The provider-persisted thread goal changed — set, edited, progressed,
     /// or (`None`) cleared. Carries the whole goal so late subscribers need
     /// no earlier event.

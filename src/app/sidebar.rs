@@ -1877,6 +1877,11 @@ impl Waku {
             session.status,
             SessionStatus::Connecting | SessionStatus::Working
         );
+        let usage_wait = self
+            .state
+            .usage_waits
+            .get(&session_id)
+            .filter(|_| !session.is_busy());
         let project = self
             .state
             .projects
@@ -1997,13 +2002,16 @@ impl Waku {
                             status_color(&theme, session.status),
                         )))
                     })
-                    .when(session.status == SessionStatus::Background, |element| {
-                        element.child(icon(
-                            "icons/hourglass.svg",
-                            12.0,
-                            status_color(&theme, session.status),
-                        ))
-                    })
+                    .when(
+                        session.status == SessionStatus::Background || usage_wait.is_some(),
+                        |element| {
+                            element.child(icon(
+                                "icons/hourglass.svg",
+                                12.0,
+                                status_color(&theme, SessionStatus::Background),
+                            ))
+                        },
+                    )
                     .when(session.status == SessionStatus::Waiting, |element| {
                         element.child(icon(
                             "icons/alert.svg",
@@ -2040,13 +2048,15 @@ impl Waku {
                     })
                     .when(!has_detail_label, |element| element.child(div().flex_1()))
                     .when_some(
-                        session_time_label(session, unix_time()),
+                        usage_wait
+                            .map(|wait| usage_wait::short_label(wait, unix_time()))
+                            .or_else(|| session_time_label(session, unix_time())),
                         |element, label| {
                             element.child(
                                 div()
                                     .flex_none()
                                     .text_size(sp(12.5))
-                                    .text_color(if session.is_busy() {
+                                    .text_color(if session.is_busy() || usage_wait.is_some() {
                                         theme.text_tertiary
                                     } else {
                                         theme.text_ghost

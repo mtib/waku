@@ -303,6 +303,17 @@ pub fn sanitized_code_font_size(size: f32) -> f32 {
     sanitized_font_size(size, DEFAULT_CODE_FONT_SIZE)
 }
 
+/// A session whose turn ran into the subscription's usage limit and that
+/// continues by itself once the window opens again.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UsageWait {
+    /// Unix seconds.
+    pub resume_at: u64,
+    /// The provider's name for the window, such as `five_hour`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct AppState {
     app_state_version: u32,
@@ -344,6 +355,8 @@ struct AppState {
     markdown_preview: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window_state: Option<PersistedWindowState>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    usage_waits: HashMap<Uuid, UsageWait>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -404,6 +417,8 @@ pub struct PersistedState {
     pub markdown_preview: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_state: Option<PersistedWindowState>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub usage_waits: HashMap<Uuid, UsageWait>,
     #[serde(default = "default_computer_use_enabled")]
     pub computer_use_enabled: bool,
     #[serde(default)]
@@ -466,6 +481,7 @@ impl PersistedState {
             right_panel_width: DEFAULT_RIGHT_PANEL_WIDTH,
             markdown_preview: false,
             window_state: None,
+            usage_waits: HashMap::new(),
             computer_use_enabled: false,
             computer_use_allowed_apps: Vec::new(),
             disabled_providers: Vec::new(),
@@ -610,6 +626,7 @@ impl PersistedState {
             right_panel_width: self.right_panel_width,
             markdown_preview: self.markdown_preview,
             window_state: self.window_state,
+            usage_waits: self.usage_waits.clone(),
         }
     }
 
@@ -644,6 +661,7 @@ impl PersistedState {
         self.right_panel_width = app_state.right_panel_width;
         self.markdown_preview = app_state.markdown_preview;
         self.window_state = app_state.window_state;
+        self.usage_waits = app_state.usage_waits;
     }
 
     fn persistable_selected_session(&self) -> Option<Uuid> {
@@ -1262,6 +1280,23 @@ mod tests {
         assert_eq!(state.sidebar_grouping, SidebarGrouping::Updated);
         assert_eq!(state.sidebar_ordering, SidebarOrdering::Newest);
         assert_eq!(state.last_runtime_mode, RuntimeMode::FullAccess);
+    }
+
+    #[test]
+    fn usage_waits_survive_a_restart() {
+        let mut state = PersistedState::fresh(PathBuf::from("/tmp/project"));
+        let wait = UsageWait {
+            resume_at: 1_796_343_030,
+            window: Some("five_hour".into()),
+        };
+        let session_id = state.sessions[0].id;
+        state.usage_waits.insert(session_id, wait.clone());
+
+        let stored = serde_json::to_string(&state.app_state()).unwrap();
+        let mut restarted = PersistedState::fresh(PathBuf::from("/tmp/project"));
+        restarted.apply_app_state(serde_json::from_str(&stored).unwrap());
+
+        assert_eq!(restarted.usage_waits.get(&session_id), Some(&wait));
     }
 
     #[test]

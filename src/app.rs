@@ -1671,6 +1671,7 @@ mod transcript_search;
 mod transcript_view;
 mod usage_meter;
 mod usage_page;
+mod usage_wait;
 mod window_chrome;
 
 pub use autocomplete::init as init_composer_autocomplete;
@@ -2744,6 +2745,21 @@ impl Waku {
                     cx.background_executor()
                         .timer(PLAN_USAGE_MAINTENANCE_INTERVAL)
                         .await;
+                }
+            })
+            .detach();
+
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(usage_wait::CHECK_INTERVAL)
+                        .await;
+                    if this
+                        .update(cx, |this, cx| this.resume_after_usage_limit(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             })
             .detach();

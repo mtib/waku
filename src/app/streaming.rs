@@ -567,6 +567,12 @@ impl Waku {
                     self.enqueue_follow_up_submission(session_id, submission, cx);
                 }
             }
+            // Nothing to wait for when the user stopped the turn.
+            DriverEvent::UsageLimited(limit) => {
+                if allow_queue_drain {
+                    self.wait_for_usage_window(session_id, limit);
+                }
+            }
             DriverEvent::PlanUsageUpdated(usage) => {
                 if let Some(provider) = self
                     .state
@@ -651,6 +657,15 @@ impl Waku {
                 {
                     return true;
                 }
+                if success {
+                    self.state.usage_waits.remove(&session_id);
+                }
+                let usage_wait = self
+                    .state
+                    .usage_waits
+                    .get(&session_id)
+                    .map(|wait| usage_wait::notice(wait, unix_time()));
+                let waits_for_usage = usage_wait.is_some();
                 let task_notification = cx.active_window().is_none().then(|| {
                     self.state
                         .sessions
@@ -665,7 +680,7 @@ impl Waku {
                             let body = if success {
                                 tr!("session.turn_completed")
                             } else {
-                                tr!("session.stopped")
+                                usage_wait.unwrap_or_else(|| tr!("session.stopped"))
                             };
                             (title, body)
                         })
@@ -676,7 +691,7 @@ impl Waku {
                 runtime.park_announced = false;
                 let needs_fallback = !self.turn_has_assistant_message(session_id);
                 if let Some(session) = self.state.session_mut(session_id) {
-                    session.status = if success {
+                    session.status = if success || waits_for_usage {
                         SessionStatus::Idle
                     } else {
                         SessionStatus::Failed

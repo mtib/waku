@@ -41,7 +41,7 @@ const CURL_PATH: &str = r"C:\Windows\System32\curl.exe";
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
-pub use waku_protocol::usage::{PlanUsage, PlanWindow, format_tokens, reset_label};
+pub use waku_protocol::usage::{PlanUsage, PlanWindow, UsageLimit, format_tokens, reset_label};
 
 struct OauthCredentials {
     access_token: String,

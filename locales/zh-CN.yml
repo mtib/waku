@@ -582,6 +582,15 @@ user_input.next: 下一步
 user_input.submit: 提交
 user_input.progress: "%{current} / %{total}"
 composer.preparing_task: 正在准备任务…
+composer.usage_wait: "已达到%{window}。智能体将于 %{time} 继续。"
+composer.usage_window_5h: 5 小时用量上限
+composer.usage_window_week: 每周用量上限
+composer.usage_window_other: 用量上限
+composer.usage_wait_resume: 立即继续
+composer.usage_wait_resume_hint: 在上限重置前重试，例如切换模型之后
+composer.usage_wait_cancel: 不再继续
+composer.usage_wait_cancel_hint: 上限重置后保持停止
+sidebar.usage_wait: "%{time} 继续"
 composer.queue_followup: 排队为后续消息（⏎）
 composer.message: 消息
 composer.queue_placeholder: 添加后续消息…

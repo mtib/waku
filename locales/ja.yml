@@ -611,6 +611,15 @@ user_input.next: 次へ
 user_input.submit: 送信
 user_input.progress: "%{current} / %{total}"
 composer.preparing_task: タスクを準備中…
+composer.usage_wait: "%{window}に達しました。エージェントは %{time} に再開します。"
+composer.usage_window_5h: 5 時間の利用上限
+composer.usage_window_week: 週間の利用上限
+composer.usage_window_other: 利用上限
+composer.usage_wait_resume: 今すぐ続ける
+composer.usage_wait_resume_hint: 上限のリセット前に再試行します（モデルを切り替えた場合など）
+composer.usage_wait_cancel: 再開しない
+composer.usage_wait_cancel_hint: 上限がリセットされても停止したままにします
+sidebar.usage_wait: "%{time} に再開"
 composer.queue_followup: フォローアップとしてキューに追加（⏎）
 composer.message: メッセージ
 composer.queue_placeholder: フォローアップを追加…

@@ -2537,12 +2537,17 @@ impl Waku {
     pub(super) fn render_queued_messages(&self, cx: &mut Context<Self>) -> Option<Div> {
         let session_id = self.state.selected_session?;
         let session = self.selected_session()?;
-        if session.queued_messages.is_empty() {
+        let usage_wait = self.state.usage_waits.get(&session_id);
+        if session.queued_messages.is_empty() && usage_wait.is_none() {
             return None;
         }
         let theme = Theme::current(cx);
         let steerable = self.session_can_steer(session);
-        let mut list = div().flex().flex_col().py(px(4.0));
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .py(px(4.0))
+            .children(usage_wait.map(|wait| self.render_usage_wait(session_id, wait, cx)));
         for message in &session.queued_messages {
             let message_id = message.id;
             let content = if message.visible_content().trim().is_empty() {

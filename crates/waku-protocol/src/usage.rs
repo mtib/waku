@@ -17,6 +17,18 @@ pub struct PlanWindow {
     pub resets_at: Option<i64>,
 }
 
+/// A subscription window that is used up.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageLimit {
+    /// The provider's name for the window, such as `five_hour` or `seven_day`.
+    #[serde(default)]
+    pub window: Option<String>,
+    /// Unix seconds at which the window opens again, if the provider said.
+    #[serde(default)]
+    pub resets_at: Option<u64>,
+}
+
 pub fn format_tokens(tokens: u64) -> String {
     if tokens >= 999_500 {
         format!("{:.1}M", tokens as f64 / 1_000_000.0)

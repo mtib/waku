@@ -2982,9 +2982,10 @@ impl Waku {
         if self.response_fork_preparations.contains_key(&session.id) {
             return;
         }
-        if session.is_busy() {
+        if session.is_busy() || self.state.usage_waits.contains_key(&session_id) {
             // While the agent is working, Enter queues a follow-up instead of
             // refusing the message. The queue drains once the turn settles.
+            // The same goes for a turn that waits for the usage limit.
             // A turn parked on background work counts too: sending straight
             // away would overtake messages already queued. Steer still does.
             self.enqueue_follow_up_submission(session.id, submission, cx);
@@ -3022,7 +3023,7 @@ impl Waku {
             return;
         };
         if !session.is_busy() {
-            self.submit_submission_to(session_id, submission, cx);
+            self.submit_submission_for_session(session_id, submission, cx);
             return;
         }
         // A turn that has not reached the provider yet cannot be steered; the
@@ -3230,7 +3231,8 @@ impl Waku {
             return;
         };
         match action {
-            SessionResumeAction::Continue => self.submit_submission_to(
+            // Not through the queue, which holds back during a usage wait.
+            SessionResumeAction::Continue => self.submit_submission_for_session(
                 session_id,
                 ComposerSubmission::plain(CONTINUE_PROMPT.to_owned()),
                 cx,
@@ -3255,6 +3257,7 @@ impl Waku {
         };
         if session.is_busy()
             || session.queued_messages.is_empty()
+            || self.state.usage_waits.contains_key(&session_id)
             || self.ending_checkpoint_pending(session_id)
             // Messages parked behind a goal-initiated provider start stay
             // queued until that runtime installs.
@@ -3276,7 +3279,7 @@ impl Waku {
         );
     }
 
-    fn submit_submission_for_session(
+    pub(super) fn submit_submission_for_session(
         &mut self,
         session_id: Uuid,
         submission: ComposerSubmission,
@@ -3372,6 +3375,9 @@ impl Waku {
         } else {
             Vec::new()
         };
+        // Whatever starts a turn, by hand or on time, ends the wait. If the
+        // window is still closed, the turn's end starts a new one.
+        self.state.usage_waits.remove(&session_id);
         let transcript_anchor = if let Some(session) = self.state.session_mut(session_id) {
             session.set_title_from_prompt(&human_prompt);
             let turn_id = session.begin_turn_with_presentation(
@@ -3756,6 +3762,7 @@ impl Waku {
                         | DriverEvent::SteerAccepted { .. }
                         | DriverEvent::SteerRejected { .. }
                         | DriverEvent::QueuedMessageRequested { .. }
+                        | DriverEvent::UsageLimited(_)
                         | DriverEvent::TurnFinished { .. }
                         | DriverEvent::Error(_)
                         | DriverEvent::ProcessExited

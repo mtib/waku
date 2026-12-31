@@ -1193,6 +1193,24 @@ user_input.progress:
   en: "%{current} of %{total}"
 composer.preparing_task:
   en: Preparing task…
+composer.usage_wait:
+  en: "%{window} reached. The agent continues at %{time}."
+composer.usage_window_5h:
+  en: 5-hour limit
+composer.usage_window_week:
+  en: Weekly limit
+composer.usage_window_other:
+  en: Usage limit
+composer.usage_wait_resume:
+  en: Continue now
+composer.usage_wait_resume_hint:
+  en: Try again before the limit resets, for example after switching the model
+composer.usage_wait_cancel:
+  en: Don't continue
+composer.usage_wait_cancel_hint:
+  en: Stay stopped when the limit resets
+sidebar.usage_wait:
+  en: "Continues %{time}"
 composer.queue_followup:
   en: Queue as follow-up (⏎)
 composer.continue_agent:

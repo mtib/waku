@@ -60,6 +60,12 @@ A fork of [egoist/waku](https://github.com/egoist/waku), branch `omarchy`, patch
   restored without touching its agents, and a message over the limit fails with an error instead.
 - **Working sessions first:** in the sidebar, sessions with a turn in progress (working, waiting for you or for background
   tasks) are listed above the settled ones, and stay under today however long the turn runs.
+- **Waits for the usage limit:** when a Claude subscription window (5 hours or a week) is used up mid-turn, the session
+  waits and continues by itself half a minute after the reset time Claude Code reported. A row above the composer says
+  when, with "Continue now" and "Don't continue"; the sidebar shows an hourglass and the time. Messages you send
+  meanwhile are queued and follow once the interrupted turn is done; Ctrl+Enter sends one right away. The wait survives
+  a restart of Waku, which has to be running for the session to continue. Sessions waiting for the same reset start ten
+  seconds apart (`src/app/usage_wait.rs`).
 - **Artifacts:** a right-panel surface with the pictures, logs and other files the agent read in the session, newest
   first, with a filter per type. Pictures (including screenshots a tool returned) open as the agent saw them, even if the
   file changed since. Agents read most text through the shell, so those files are worked out from the commands (`cat`,

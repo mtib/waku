@@ -43,6 +43,7 @@ use crate::model::{
     BackgroundWorkStatus, DriverEvent, PermissionOption, ProviderResumeCursor, QueuedMessage,
     RuntimeMode, UserInputAnswer, UserInputOption, UserInputQuestion, unix_time, unix_time_millis,
 };
+use crate::usage::UsageLimit;
 
 enum CommandMessage {
     Prompt(String),
@@ -700,6 +701,11 @@ struct ClaudeStreamState {
     last_assistant_model: Option<String>,
     /// Last title copied from Claude's native transcript metadata.
     last_auto_title: Option<String>,
+    /// The subscription window the CLI last reported as used up. It reports
+    /// changes only, so this outlives the turn that ran into it.
+    exhausted_window: Option<UsageLimit>,
+    /// The main thread's latest reply was the CLI's own rate-limit error.
+    rate_limited_reply: bool,
 }
 
 #[derive(Default)]
@@ -1486,6 +1492,8 @@ fn handle_message(
                 return;
             }
             begin_unprompted_turn(turn_active, state, events);
+            state.rate_limited_reply =
+                value.get("error").and_then(Value::as_str) == Some("rate_limit");
             if let Some(usage) = value.pointer("/message/usage") {
                 if let Some(model) = value.pointer("/message/model").and_then(Value::as_str) {
                     state.last_assistant_model = Some(model.to_owned());
@@ -1631,8 +1639,17 @@ fn handle_message(
         }
         Some("result") => {
             let failed = value.get("is_error").and_then(Value::as_bool) == Some(true);
-            if failed && let Some(result) = value.get("result").and_then(Value::as_str) {
-                let _ = events.send(DriverEvent::Error(result.to_owned()));
+            let rate_limited_reply = std::mem::take(&mut state.rate_limited_reply);
+            if failed {
+                if let Some(limit) = usage_limit_from_result(
+                    value,
+                    rate_limited_reply,
+                    state.exhausted_window.as_ref(),
+                ) {
+                    let _ = events.send(DriverEvent::UsageLimited(limit));
+                } else if let Some(result) = value.get("result").and_then(Value::as_str) {
+                    let _ = events.send(DriverEvent::Error(result.to_owned()));
+                }
             }
             // Ahead of TurnFinished, whose forced save should include it.
             if let Some(window) =
@@ -1681,9 +1698,45 @@ fn handle_message(
                 summary: None,
             });
         }
-        // `system` status/thinking-token notices and `rate_limit_event` are not
-        // transcript content.
+        Some("rate_limit_event") => {
+            if let Some(info) = value.get("rate_limit_info") {
+                state.exhausted_window = exhausted_window(info);
+            }
+        }
+        // `system` status/thinking-token notices are not transcript content.
         _ => {}
+    }
+}
+
+/// The window a `rate_limit_info` reports as used up, if it does.
+fn exhausted_window(info: &Value) -> Option<UsageLimit> {
+    (info.get("status").and_then(Value::as_str) == Some("rejected")).then(|| UsageLimit {
+        window: info
+            .get("rateLimitType")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        resets_at: info.get("resetsAt").and_then(Value::as_u64),
+    })
+}
+
+/// Whether a failed turn ran into the subscription's usage limit. A 429 alone
+/// may be brief throttling, and a used-up window alone may belong to a
+/// subagent's model, so it takes both, or the CLI's own wording.
+fn usage_limit_from_result(
+    result: &Value,
+    rate_limited_reply: bool,
+    exhausted: Option<&UsageLimit>,
+) -> Option<UsageLimit> {
+    let rate_limited =
+        rate_limited_reply || result.get("api_error_status").and_then(Value::as_u64) == Some(429);
+    let says_so = result
+        .get("result")
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.starts_with("You've hit your") && text.contains("limit"));
+    if says_so || (rate_limited && exhausted.is_some()) {
+        Some(exhausted.cloned().unwrap_or_default())
+    } else {
+        None
     }
 }
 
@@ -2393,6 +2446,83 @@ mod tests {
                 ..
             })) if failed_key == key
         ));
+    }
+
+    #[test]
+    fn a_used_up_window_ends_the_turn_as_usage_limited() {
+        let (events, event_rx, commands, _command_rx, turn, mut state) = harness();
+        // The CLI's messages as recorded when a real 5-hour window ran out.
+        let text = "You've hit your 5-hour limit \u{b7} resets 1:10am (Europe/Copenhagen)";
+        for message in [
+            json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected",
+                    "resetsAt": 1_796_343_000,
+                    "rateLimitType": "five_hour",
+                    "overageStatus": "rejected",
+                    "isUsingOverage": false
+                }
+            }),
+            json!({
+                "type": "assistant",
+                "error": "rate_limit",
+                "message": {"content": [{"type": "text", "text": text}]}
+            }),
+            json!({"type": "result", "subtype": "success", "is_error": true, "result": text}),
+        ] {
+            handle_message(&message, "s", &events, &commands, &turn, true, &mut state);
+        }
+        let received = event_rx.try_iter().collect::<Vec<_>>();
+        let limited = received
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    DriverEvent::UsageLimited(limit)
+                        if limit.resets_at == Some(1_796_343_000)
+                            && limit.window.as_deref() == Some("five_hour")
+                )
+            })
+            .expect("the limit is reported");
+        let finished = received
+            .iter()
+            .position(|event| matches!(event, DriverEvent::TurnFinished { success: false, .. }))
+            .expect("the turn ends");
+        assert!(limited < finished);
+        assert!(
+            !received
+                .iter()
+                .any(|event| matches!(event, DriverEvent::Error(_)))
+        );
+    }
+
+    #[test]
+    fn other_failures_are_not_usage_limits() {
+        let exhausted = UsageLimit {
+            window: Some("seven_day_opus".into()),
+            resets_at: Some(10),
+        };
+        let failure = |text: &str| json!({"is_error": true, "result": text});
+        let login = failure("Login expired \u{b7} Please run /login");
+        assert_eq!(usage_limit_from_result(&login, false, None), None);
+        // A subagent's model ran out, but the turn failed for another reason.
+        assert_eq!(
+            usage_limit_from_result(&login, false, Some(&exhausted)),
+            None
+        );
+        // Throttled, with room left in every window.
+        let throttled = failure("API Error: Server is temporarily limiting requests");
+        assert_eq!(usage_limit_from_result(&throttled, true, None), None);
+        // Without the structured event the wording is enough.
+        assert_eq!(
+            usage_limit_from_result(&failure("You've hit your weekly limit"), true, None),
+            Some(UsageLimit::default())
+        );
+        assert_eq!(
+            exhausted_window(&json!({"status": "allowed_warning"})),
+            None
+        );
     }
 
     #[test]
